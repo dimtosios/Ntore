@@ -38,7 +38,7 @@ def configure(s, p):
     action = p['action']
     if action == 'shop':
         tables = number(p['tables'], 1, 200)
-        if any(o['table'] > tables and o['status'] != 'closed' for o in s['orders']):
+        if any(o['table'] > tables and o['status'] in ('queue', 'ready') for o in s['orders']):
             raise ValueError('Υπάρχουν ανοικτά τραπέζια εκτός της νέας αρίθμησης.')
         if not re.fullmatch('#[0-9a-fA-F]{6}', p['color']):
             raise ValueError('Μη έγκυρο χρώμα.')
@@ -76,12 +76,13 @@ def report(s, cost):
                                suggested=None if estimate is None else ceil(100 * estimate / s['shop']['target']),
                                percent=None if estimate is None else round(100 * estimate / price, 1))
     s['waste'] = -sum(m['value'] for m in s['moves'] if m['reason'].startswith('Φύρα'))
+    s['waste'] += sum(o.get('discarded', 0) for o in s['orders'])
     closed = [o for o in s['orders'] if o['status'] == 'closed']
     s['sales'] = sum(o['total'] for o in closed)
     s['used'] = sum(o['cost'] for o in closed)
     s['bills'] = {}
     for o in s['orders']:
-        if o['status'] != 'closed':
+        if o['status'] in ('queue', 'ready'):
             bill = s['bills'].setdefault(o['table'], dict(total=0, ready=True))
             bill['total'] += o['total']
             bill['ready'] &= o['status'] == 'ready'

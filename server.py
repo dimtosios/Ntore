@@ -1,5 +1,9 @@
 """Ntore local restaurant lab. Money in cents, stock in grams or ml."""
 import json
+import hashlib
+from http.cookies import SimpleCookie
+import access
+import service
 from settings import configure, migrate, report
 import sqlite3
 from pathlib import Path
@@ -26,6 +30,7 @@ MENU = {
 def init():
     with sqlite3.connect(DB) as db:
         db.execute('create table if not exists snapshots (revision integer primary key, key text unique, request text, data text)')
+        access.init(db)
         seed = dict(stock=STOCK, orders=[], moves=[], revision=0)
         db.execute("insert or ignore into snapshots values (0,'','',?)", (json.dumps(seed),))
 
@@ -60,16 +65,6 @@ def change(s, p):
     action = p['action']
     if action in ('shop', 'ingredient', 'dish'):
         configure(s, p)
-        return
-    if action == 'settle':
-        table = positive(p['table'])
-        orders = [o for o in s['orders'] if o['table'] == table and o['status'] != 'closed']
-        if not orders or any(o['pending'] for o in orders):
-            raise ValueError('Το τραπέζι δεν είναι έτοιμο για κλείσιμο.')
-        for o in orders:
-            o['status'] = 'closed'
-            o['group'] = orders[0]['id']
-            o['bill_total'] = sum(item['total'] for item in orders)
         return
     if action in ('waste', 'receive'):
         qty = positive(p['qty'])
@@ -119,55 +114,116 @@ def change(s, p):
     order['status'] = action
 
 
-def transact(p=None):
+def independent_order(db, p, revision):
+    """Allow other tables to progress while a waiter is building a ticket."""
+    start = p['revision']
+    if p['action'] != 'send' or type(start) is not int or not 0 <= start < revision:
+        return False
+    changes = db.execute('select action,detail from events where revision>?', (start,))
+    seen = 0
+    for action, detail in changes:
+        seen += 1
+        if action in ('ready','staff'):
+            continue
+        if action in ('send','move','settle'):
+            fields = json.loads(detail)
+            if p['table'] not in (fields.get('table'), fields.get('target')):
+                continue
+        return False
+    return seen == revision-start
+
+
+def transact(p=None, *, token=None):
+    """Direct calls are for local tests. HTTP always passes a token, including when empty."""
     with sqlite3.connect(DB, timeout=10) as db:
-        if p is not None:
-            db.execute('begin immediate')
-        s = json.loads(db.execute('select data from snapshots order by revision desc limit 1').fetchone()[0])
+        db.execute('begin immediate' if p is not None else 'begin')
+        actor, role = ('local', 'owner') if token is None else access.authorize(
+            db, token, p['action'] if p is not None else None)
+        row = db.execute('select data from current_state where id=1').fetchone()
+        if not row:
+            row = db.execute('select data from snapshots order by revision desc limit 1').fetchone()
+        s = json.loads(row[0])
         migrate(s, MENU)
+        s.setdefault('shifts', [])
         if p is not None:
+            action = p['action']
             key = p['key']
             if not isinstance(key, str) or not 1 <= len(key) <= 64:
                 raise ValueError('Άκυρο κλειδί.')
-            request = json.dumps(p, sort_keys=True)
-            prior = db.execute('select request from snapshots where key=?', (key,)).fetchone()
-            if prior and prior[0] != request:
+            if 'operator' in p and actor != p['operator']:
+                raise ValueError('Άλλαξε ο χειριστής. Ανανέωσε τη σελίδα.')
+            # Passwords are protected only by the salted staff hash.
+            request = json.dumps({k:v for k,v in p.items() if k != 'password'}, sort_keys=True)
+            fingerprint = hashlib.sha256(request.encode()).hexdigest()
+            prior = db.execute('select fingerprint,actor from events where key=?', (key,)).fetchone()
+            old = db.execute('select request from snapshots where key=?', (key,)).fetchone()
+            if prior and action == 'staff':
+                raise ValueError('Το αίτημα πρόσβασης έχει ήδη καταχωριστεί.')
+            if (prior and prior != (fingerprint,actor)) or (old and old[0] != request):
                 raise ValueError('Διαφορετικό αίτημα με ίδιο κλειδί.')
-            if not prior:
-                # Independent stations can finish the same ticket concurrently.
-                # Explicit station names are checked against the immutable ticket.
-                station_update = (p['action'] == 'ready' and isinstance(p.get('station'), str)
+            if not prior and not old:
+                station_update = (action == 'ready' and isinstance(p.get('station'), str)
                                   and type(p['revision']) is int and 0 <= p['revision'] < s['revision'])
-                if s['revision'] != p['revision'] and not station_update:
+                if s['revision'] != p['revision'] and not station_update and not independent_order(db, p, s['revision']):
                     raise ValueError('Αλλαγές από άλλη συσκευή. Έλεγξε και επανάλαβε.')
-                change(s, p)
+                if token is not None and action in ('send','settle') and not service.shift(s):
+                    raise ValueError('Άνοιξε πρώτα βάρδια στο ταμείο.')
+                if action == 'staff':
+                    if p['role'] == 'owner':
+                        raise ValueError('Μη διαθέσιμος ρόλος.')
+                    access.staff(db, p['login'], p['role'], p.get('password'), p['enabled'])
+                elif not service.service(s, p, actor, move, cost):
+                    change(s, p)
+                    if action == 'send':
+                        s['orders'][-1]['operator'] = actor
                 s['revision'] += 1
-                db.execute('insert into snapshots values (?,?,?,?)',
-                           (s['revision'], key, request, json.dumps(s)))
-    report(s, cost)
-    return s
+                detail = {k:p[k] for k in ('login','role','enabled','table','target','id','reason','name',
+                                            'mode','station','cash','quantity','qty','value') if k in p}
+                db.execute('insert into events values (?,?,?,?,?,?,?)',
+                           (s['revision'], key, fingerprint, actor, action, service.now(),
+                            json.dumps(detail, ensure_ascii=False)))
+                db.execute('insert or replace into current_state values (1,?)', (json.dumps(s),))
+        s['shiftOpen'] = bool(service.shift(s))
+        report(s, cost)
+        if token is not None:
+            access.project(db, s, actor, role)
+        return s
 
 
 class Handler(BaseHTTPRequestHandler):
-    def reply(self, body, mime='application/json', status=200):
+    def reply(self, body, mime='application/json', status=200, cookie=None):
         self.send_response(status)
         self.send_header('Content-Type', mime + '; charset=utf-8')
         self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('X-Frame-Options', 'DENY')
+        if cookie is not None:
+            flags = '; Secure' if getattr(self.server, 'secure', False) else ''
+            life = 43200 if cookie else 0
+            self.send_header('Set-Cookie', f'ntore={cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age={life}{flags}')
         self.end_headers()
         self.wfile.write(body)
 
+    def token(self):
+        item = SimpleCookie(self.headers.get('Cookie','')).get('ntore')
+        return item.value if item else ''
+
     def do_GET(self):
         if self.path == '/state':
-            self.reply(json.dumps(transact()).encode())
-        elif self.path in ('/', '/app.js', '/style.css'):
+            try:
+                self.reply(json.dumps(transact(token=self.token())).encode())
+            except PermissionError:
+                self.reply(b'{}', status=401)
+        elif self.path in ('/', '/app.js', '/style.css', '/manifest.webmanifest','/icon.svg','/sw.js'):
             name = self.path[1:] or 'index.html'
-            mime = {'js':'application/javascript', 'css':'text/css', 'html':'text/html'}
+            mime = {'js':'application/javascript', 'css':'text/css', 'html':'text/html',
+                    'webmanifest':'application/manifest+json','svg':'image/svg+xml'}
             self.reply((ROOT / name).read_bytes(), mime[name.split('.')[-1]])
         else:
             self.send_error(404)
 
     def do_POST(self):
-        if self.path != '/action' or self.headers.get('Content-Type') != 'application/json':
+        if self.path not in ('/action','/login','/logout') or self.headers.get('Content-Type') != 'application/json':
             return self.send_error(400)
         try:
             length = int(self.headers['Content-Length'])
@@ -176,8 +232,19 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length))
             if not isinstance(payload, dict):
                 return self.send_error(400)
-            data = transact(payload)
+            if self.path == '/login':
+                token = access.login(DB, payload['login'], payload['password'])
+                return self.reply(b'{}', cookie=token)
+            if self.path == '/logout':
+                with sqlite3.connect(DB) as db:
+                    db.execute('delete from sessions where token=?',(access.token_id(self.token()),))
+                return self.reply(b'{}', cookie='')
+            if not isinstance(payload.get('operator'), str):
+                raise ValueError('Χρειάζεται ανανέωση της εφαρμογής.')
+            data = transact(payload, token=self.token())
             self.reply(json.dumps(data).encode())
+        except PermissionError:
+            self.reply(b'{}', status=401)
         except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
             message = str(exc) if type(exc) is ValueError else 'Έλεγξε τα στοιχεία.'
             self.reply(json.dumps({'error': message}).encode(), status=409)
@@ -185,9 +252,33 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     import argparse
+    import getpass
+    import ssl
+
     parser = argparse.ArgumentParser()
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=3000)
+    parser.add_argument('--owner', help='Create first local owner and exit')
+    parser.add_argument('--cert')
+    parser.add_argument('--key')
     args = parser.parse_args()
     init()
-    ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
+    if args.owner:
+        with sqlite3.connect(DB) as db:
+            db.execute('begin immediate')
+            if db.execute("select 1 from staff where role='owner'").fetchone():
+                parser.error('Υπάρχει ήδη ιδιοκτήτης.')
+            password = getpass.getpass('Κωδικός ιδιοκτήτη (10+ χαρακτήρες): ')
+            if password != getpass.getpass('Επανάληψη: '):
+                parser.error('Οι κωδικοί διαφέρουν.')
+            access.staff(db, args.owner, 'owner', password)
+        raise SystemExit
+    if args.host not in ('127.0.0.1','localhost') and not (args.cert and args.key):
+        parser.error('Για σύνδεση PDA μέσω δικτύου χρειάζονται --cert και --key.')
+    http = ThreadingHTTPServer((args.host, args.port), Handler)
+    if args.cert:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(args.cert, args.key)
+        http.socket = context.wrap_socket(http.socket, server_side=True)
+        http.secure = True
+    http.serve_forever()

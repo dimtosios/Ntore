@@ -37,3 +37,10 @@ strong{overflow-wrap:anywhere}
 .grid:has(article){grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr))}
 nav{position:sticky;top:0;background:#f6f4ed;padding-top:8px;z-index:1}
 @media print{#paper{overflow-wrap:anywhere}}
+header{flex-wrap:wrap}
+#account{font-size:.875rem;overflow-wrap:anywhere}
+.login{max-width:440px;margin:6vh auto}
+summary{cursor:pointer;padding:14px 0;font-weight:600}
+details{border-top:1px solid #d6ddd4;margin:8px 0}
+details[open]{padding-bottom:12px}
+@media(max-width:650px){nav{flex-wrap:nowrap;overflow-x:auto;justify-content:start}nav button{white-space:nowrap}header{gap:4px;padding:8px 0}strong{font-size:26px}}
