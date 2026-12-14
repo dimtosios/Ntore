@@ -1,6 +1,6 @@
 """Shift, inventory and table operations. Amounts in euro cents."""
 from datetime import datetime, timezone
-from settings import number, label
+from settings import number, label, shares
 
 
 def now():
@@ -33,12 +33,28 @@ def service(state, p, actor, move, cost):
         difference = counted-current['expected']
         reason = label(p['reason']) if difference else ''
         current.update(closed=now(), closer=actor, counted=counted, difference=difference, reason=reason)
+    elif action in ('fire', 'start'):
+        order = state['orders'][number(p['id'], 1, len(state['orders']))-1]
+        if order['status'] != 'queue':
+            raise ValueError('Το δελτίο δεν είναι σε αναμονή.')
+        if action == 'fire':
+            if not order.get('held'):
+                raise ValueError('Η παρασκευή έχει ήδη ζητηθεί.')
+            order.update(held=False, fired=now(), fired_by=actor)
+        else:
+            station = p['station']
+            started = order.setdefault('started', {})
+            if order.get('held') or station not in order['pending'] or station in started:
+                raise ValueError('Έλεγξε την κατάσταση του σταθμού.')
+            started[station] = dict(time=now(), operator=actor)
     elif action == 'move':
         source = number(p['table'], 1, state['shop']['tables'])
         target = number(p['target'], 1, state['shop']['tables'])
         orders = active_orders(state, source)
         if not orders or target == source or active_orders(state, target):
             raise ValueError('Επίλεξε άλλο, ελεύθερο τραπέζι.')
+        if orders[0].get('guests',1) > state['floor'][str(target)]['seats']:
+            raise ValueError('Δεν επαρκούν οι θέσεις στο τραπέζι προορισμού.')
         for order in orders:
             order['table'] = target
     elif action == 'cancel':
@@ -47,7 +63,7 @@ def service(state, p, actor, move, cost):
             raise ValueError('Το δελτίο έχει κλείσει.')
         reason = label(p['reason'])
         if p['mode'] == 'restore':
-            if set(order['stations']) != set(order['pending']):
+            if order.get('started') or set(order['stations']) != set(order['pending']):
                 raise ValueError('Για έτοιμα είδη χρειάζεται καταχώριση φύρας.')
             original = [m for m in state['moves'] if m['reason'] == f"Δελτίο #{order['id']}"]
             if not original or sum(-m['value'] for m in original) != order['cost']:
@@ -55,6 +71,8 @@ def service(state, p, actor, move, cost):
             for m in original:
                 move(state, m['name'], -m['qty'], f"Ακύρωση #{order['id']} • {reason}", -m['value'])
         elif p['mode'] == 'waste':
+            if order.get('held'):
+                raise ValueError('Το δελτίο είναι σε αναμονή. Επίλεξε επιστροφή υλικών.')
             order['discarded'] = order['cost']
         else:
             raise ValueError('Έλεγξε τον τρόπο ακύρωσης.')
@@ -74,7 +92,16 @@ def service(state, p, actor, move, cost):
         if not orders or any(o['pending'] for o in orders):
             raise ValueError('Το τραπέζι δεν είναι έτοιμο για κλείσιμο.')
         total = sum(o['total'] for o in orders)
-        cash = number(p.get('cash', total), 0, total)
+        if 'methods' in p:
+            amounts = shares(total, orders[0].get('guests',1))
+            methods = p['methods']
+            if ('cash' in p or not isinstance(methods, list) or len(methods) != len(amounts)
+                    or any(m not in ('cash','card') for m in methods)):
+                raise ValueError('Έλεγξε τον τρόπο πληρωμής κάθε ατόμου.')
+            orders[0]['payments'] = [list(pair) for pair in zip(amounts,methods)]
+            cash = sum(v for v,m in orders[0]['payments'] if m == 'cash')
+        else:
+            cash = number(p.get('cash', total), 0, total)
         if current:
             current['cash'] += cash
             current['expected'] += cash

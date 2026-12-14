@@ -36,12 +36,24 @@ def migrate(s, menu):
 
 def configure(s, p):
     action = p['action']
+    if action == 'zone':
+        first = number(p['first'], 1, s['shop']['tables'])
+        last = number(p['last'], first, s['shop']['tables'])
+        seats = number(p['seats'], 1, 40)
+        area = label(p['area'])
+        if any(first <= o['table'] <= last and o['status'] in ('queue','ready') for o in s['orders']):
+            raise ValueError('Η ζώνη περιέχει ανοιχτό τραπέζι.')
+        for table in range(first, last+1):
+            s['floor'][str(table)] = dict(area=area, seats=seats)
+        return
     if action == 'shop':
         tables = number(p['tables'], 1, 200)
         if any(o['table'] > tables and o['status'] in ('queue', 'ready') for o in s['orders']):
             raise ValueError('Υπάρχουν ανοικτά τραπέζια εκτός της νέας αρίθμησης.')
         if not re.fullmatch('#[0-9a-fA-F]{6}', p['color']):
             raise ValueError('Μη έγκυρο χρώμα.')
+        s['floor'] = {str(n):s['floor'].get(str(n), dict(area='Σάλα', seats=4))
+                      for n in range(1, tables+1)}
         s['shop'] = dict(title=label(p['title']), tables=tables, color=p['color'],
                          target=number(p['target'], 1, 100), minutes=number(p['minutes'], 1, 240))
         return
@@ -61,7 +73,13 @@ def configure(s, p):
     if type(p['active']) is not bool:
         raise ValueError('Έλεγξε τη διαθεσιμότητα.')
     s['catalog'][name] = dict(price=number(p['price'], 1, 1000000), recipe=recipe,
+                              prep=number(p.get('prep', s['shop']['minutes']), 1, 240),
                               active=p['active'], category=label(p['category']), station=label(p['station']))
+
+
+def shares(total, guests):
+    amount, remainder = divmod(total, guests)
+    return [amount + int(i < remainder) for i in range(guests)]
 
 
 def report(s, cost):
@@ -86,4 +104,8 @@ def report(s, cost):
             bill = s['bills'].setdefault(o['table'], dict(total=0, ready=True))
             bill['total'] += o['total']
             bill['ready'] &= o['status'] == 'ready'
+    s['splits'] = {}
+    for o in s['orders']:
+        if o['status'] in ('queue','ready') and o['table'] not in s['splits']:
+            s['splits'][o['table']] = shares(s['bills'][o['table']]['total'], o.get('guests', 1))
     del s['catalog']

@@ -7,9 +7,9 @@ import time
 
 ROLES = {
     'owner': ('Ιδιοκτήτης', [0, 1, 2, 3, 4, 5, 6, 7],
-              'send ready settle receive waste shop ingredient dish open_shift close_shift move cancel count staff'),
-    'floor': ('Σέρβις', [0], 'send move'),
-    'kitchen': ('Παρασκευή', [1], 'ready'),
+              'zone fire start send ready settle receive waste shop ingredient dish open_shift close_shift move cancel count staff'),
+    'floor': ('Σέρβις', [0], 'send move fire'),
+    'kitchen': ('Παρασκευή', [1], 'ready start'),
     'cash': ('Ταμείο', [2, 6], 'settle open_shift close_shift move'),
     'stock': ('Αποθήκη', [3, 4], 'receive waste count'),
 }
@@ -107,6 +107,8 @@ def project(db, s, actor, role):
                 dish.pop(k, None)
     if role != 'cash':
         s.pop('shifts', None)
+    if role not in ('cash','floor'):
+        s.pop('splits', None)
     if role == 'stock':
         s['orders'] = []
         s['bills'] = {}

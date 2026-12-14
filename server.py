@@ -4,7 +4,7 @@ import hashlib
 from http.cookies import SimpleCookie
 import access
 import service
-from settings import configure, migrate, report
+from settings import configure, migrate, report, number
 import sqlite3
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -63,7 +63,7 @@ def move(state, name, delta, reason, value=None):
 
 def change(s, p):
     action = p['action']
-    if action in ('shop', 'ingredient', 'dish'):
+    if action in ('shop', 'ingredient', 'dish', 'zone'):
         configure(s, p)
         return
     if action in ('waste', 'receive'):
@@ -80,7 +80,11 @@ def change(s, p):
         table = positive(p['table'])
         if table > s['shop']['tables'] or not isinstance(p['items'], dict) or not p['items']:
             raise ValueError('Έλεγξε το τραπέζι και την παραγγελία.')
-        order = dict(id=len(s['orders']) + 1, table=table, lines=[], total=0,
+        seat = s['floor'][str(table)]
+        existing = service.active_orders(s, table)
+        guests = existing[0].get('guests', 1) if existing else number(p.get('guests', 1), 1, seat['seats'])
+        order = dict(guests=guests, prep=[], started={}, finished={}, held=p.get('hold') is True,
+                     id=len(s['orders']) + 1, table=table, lines=[], total=0,
                      cost=0, status='queue', pending=[], stations=[],
                      created=datetime.now(timezone.utc).isoformat(), note=str(p.get('note', ''))[:150])
         for dish, count in p['items'].items():
@@ -90,6 +94,7 @@ def change(s, p):
             price, recipe = entry['price'], entry['recipe']
             station = entry['station']
             order['stations'].append(station)
+            order['prep'].append(entry.get('prep', s['shop']['minutes']))
             if station not in order['pending']:
                 order['pending'].append(station)
             total = price * positive(count)
@@ -102,12 +107,15 @@ def change(s, p):
     order = s['orders'][positive(p['id']) - 1]
     if (order['status'], action) not in [('queue', 'ready'), ('ready', 'closed')]:
         raise ValueError('Η κατάσταση του δελτίου άλλαξε.')
+    if order.get('held'):
+        raise ValueError('Το δελτίο περιμένει εντολή παρασκευής.')
     if action == 'ready':
         station = p.get('station')
         if station is None and len(order['pending']) == 1:
             station = order['pending'][0]
         if station not in order['pending']:
             raise ValueError('Έλεγξε τον σταθμό.')
+        order.setdefault('finished', {})[station] = service.now()
         order['pending'].remove(station)
         if order['pending']:
             return
@@ -145,6 +153,7 @@ def transact(p=None, *, token=None):
         s = json.loads(row[0])
         migrate(s, MENU)
         s.setdefault('shifts', [])
+        s.setdefault('floor', {str(n):dict(area='Σάλα', seats=4) for n in range(1, s['shop']['tables']+1)})
         if p is not None:
             action = p['action']
             key = p['key']
@@ -162,7 +171,7 @@ def transact(p=None, *, token=None):
             if (prior and prior != (fingerprint,actor)) or (old and old[0] != request):
                 raise ValueError('Διαφορετικό αίτημα με ίδιο κλειδί.')
             if not prior and not old:
-                station_update = (action == 'ready' and isinstance(p.get('station'), str)
+                station_update = (action in ('ready','start') and isinstance(p.get('station'), str)
                                   and type(p['revision']) is int and 0 <= p['revision'] < s['revision'])
                 if s['revision'] != p['revision'] and not station_update and not independent_order(db, p, s['revision']):
                     raise ValueError('Αλλαγές από άλλη συσκευή. Έλεγξε και επανάλαβε.')
@@ -178,7 +187,7 @@ def transact(p=None, *, token=None):
                         s['orders'][-1]['operator'] = actor
                 s['revision'] += 1
                 detail = {k:p[k] for k in ('login','role','enabled','table','target','id','reason','name',
-                                            'mode','station','cash','quantity','qty','value') if k in p}
+                                            'area','first','last','seats','guests','hold','mode','station','cash','quantity','qty','value') if k in p}
                 db.execute('insert into events values (?,?,?,?,?,?,?)',
                            (s['revision'], key, fingerprint, actor, action, service.now(),
                             json.dumps(detail, ensure_ascii=False)))
