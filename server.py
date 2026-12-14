@@ -4,6 +4,7 @@ import hashlib
 from http.cookies import SimpleCookie
 import access
 import service
+import operations
 from settings import configure, migrate, report, number
 import sqlite3
 from pathlib import Path
@@ -48,15 +49,26 @@ def cost(stock, qty):
     return (2 * qty * value + amount) // (2 * amount)
 
 
-def move(state, name, delta, reason, value=None):
+def move(state, name, delta, reason, value=None, *, location=operations.MAIN,
+         source=None, lot='', expiry='', restore=None, expired_ok=False):
     stock = state['stock'][name]
+    if location != operations.MAIN:
+        stock = state['stores'][location].setdefault(name,[0,0])
     if stock[0] + delta < 0:
         raise ValueError('Ανεπαρκές απόθεμα • ' + name)
     if delta < 0:
         value = -cost(stock, -delta)
+    if restore:
+        if sum(part['qty'] for part in restore) != delta:
+            raise ValueError('Ασυμφωνία παρτίδας.')
+        state['lots'].extend(dict(part,location=location) for part in restore)
+        parts = []
+    else:
+        parts = operations.adjust_lots(state,name,delta,location,source,lot,expiry,
+                                       expired_ok or reason.startswith(('Φύρα','Απογραφή')))
     stock[0] += delta
     stock[1] += value
-    state['moves'].append(dict(name=name, qty=delta, value=value, reason=reason,
+    state['moves'].append(dict(parts=parts, location=location, name=name, qty=delta, value=value, reason=reason,
                                time=datetime.now(timezone.utc).isoformat()))
     return value
 
@@ -69,12 +81,12 @@ def change(s, p):
     if action in ('waste', 'receive'):
         qty = positive(p['qty'])
         if action == 'receive':
-            move(s, p['name'], qty, 'Παραλαβή', positive(p['value']))
+            move(s, p['name'], qty, 'Παραλαβή', positive(p['value']), location=p.get('warehouse',operations.MAIN))
         else:
             reason = p['reason'].strip()
             if not reason or len(reason) > 120:
                 raise ValueError('Χρειάζεται αιτία φύρας.')
-            move(s, p['name'], -qty, 'Φύρα • ' + reason)
+            move(s, p['name'], -qty, 'Φύρα • ' + reason, location=p.get('warehouse',operations.MAIN))
         return
     if action == 'send':
         table = positive(p['table'])
@@ -83,6 +95,9 @@ def change(s, p):
         seat = s['floor'][str(table)]
         existing = service.active_orders(s, table)
         guests = existing[0].get('guests', 1) if existing else number(p.get('guests', 1), 1, seat['seats'])
+        reservation = operations.seated(s,table)
+        if reservation:
+            guests = reservation['guests']
         order = dict(guests=guests, prep=[], started={}, finished={}, held=p.get('hold') is True,
                      id=len(s['orders']) + 1, table=table, lines=[], total=0,
                      cost=0, status='queue', pending=[], stations=[],
@@ -152,6 +167,7 @@ def transact(p=None, *, token=None):
             row = db.execute('select data from snapshots order by revision desc limit 1').fetchone()
         s = json.loads(row[0])
         migrate(s, MENU)
+        operations.initialize(s)
         s.setdefault('shifts', [])
         s.setdefault('floor', {str(n):dict(area='Σάλα', seats=4) for n in range(1, s['shop']['tables']+1)})
         if p is not None:
@@ -181,10 +197,23 @@ def transact(p=None, *, token=None):
                     if p['role'] == 'owner':
                         raise ValueError('Μη διαθέσιμος ρόλος.')
                     access.staff(db, p['login'], p['role'], p.get('password'), p['enabled'])
-                elif not service.service(s, p, actor, move, cost):
+                elif not operations.handle(s,p,actor,move) and not service.service(s, p, actor, move, cost):
                     change(s, p)
                     if action == 'send':
                         s['orders'][-1]['operator'] = actor
+                if action in ('move','settle'):
+                    b = operations.seated(s,p['table'])
+                    if action=='move':
+                        if operations.seated(s,p['target']):
+                            raise ValueError('Υπάρχει παρέα στο τραπέζι προορισμού.')
+                        if b:
+                            if any(t['table']==p['target'] and t['status']=='booked' and
+                                   t['start']<b['end'] and t['end']>b['start'] for t in s['bookings']):
+                                raise ValueError('Υπάρχει κράτηση στον προορισμό.')
+                            b['table'] = p['target']
+                    elif b:
+                        b['status'] = 'completed'
+                operations.check_tables(s)
                 s['revision'] += 1
                 detail = {k:p[k] for k in ('login','role','enabled','table','target','id','reason','name',
                                             'area','first','last','seats','guests','hold','mode','station','cash','quantity','qty','value') if k in p}
@@ -225,7 +254,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(json.dumps(transact(token=self.token())).encode())
             except PermissionError:
                 self.reply(b'{}', status=401)
-        elif self.path in ('/', '/app.js', '/style.css', '/manifest.webmanifest','/icon.svg','/sw.js'):
+        elif self.path in ('/', '/app.js', '/operations.js', '/style.css', '/manifest.webmanifest','/icon.svg','/sw.js'):
             name = self.path[1:] or 'index.html'
             mime = {'js':'application/javascript', 'css':'text/css', 'html':'text/html',
                     'webmanifest':'application/manifest+json','svg':'image/svg+xml'}
@@ -259,7 +288,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(json.dumps(data).encode())
         except PermissionError:
             self.reply(b'{}', status=401)
-        except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
+        except (OverflowError, ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
             message = str(exc) if type(exc) is ValueError else 'Έλεγξε τα στοιχεία.'
             self.reply(json.dumps({'error': message}).encode(), status=409)
 

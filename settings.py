@@ -83,10 +83,13 @@ def shares(total, guests):
 
 
 def report(s, cost):
+    from operations import availability
+    usable = availability(s)
+    s['seated'] = {b['table']:b['guests'] for b in s['bookings'] if b['status']=='seated'}
     s['menu'] = {}
     for name, dish in s['catalog'].items():
         recipe = dish['recipe']
-        available = min(s['stock'][k][0] // q for k, q in recipe.items())
+        available = min(usable[k] // q for k, q in recipe.items())
         parts = [cost(s['stock'][k], q) for k, q in recipe.items()]
         estimate = None if None in parts else sum(parts)
         price = dish['price']

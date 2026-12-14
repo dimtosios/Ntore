@@ -27,7 +27,7 @@ def service(state, p, actor, move, cost):
         state['shifts'].append(dict(id=len(state['shifts'])+1, opened=now(), operator=actor,
                                     opening=opening, cash=0, card=0, expected=opening))
     elif action == 'close_shift':
-        if not current or active_orders(state):
+        if not current or active_orders(state) or any(b['status']=='seated' for b in state['bookings']):
             raise ValueError('Έλεγξε τη βάρδια και τα ανοιχτά τραπέζια.')
         counted = number(p['counted'], 0, 1000000000)
         difference = counted-current['expected']
@@ -69,7 +69,7 @@ def service(state, p, actor, move, cost):
             if not original or sum(-m['value'] for m in original) != order['cost']:
                 raise ValueError('Δεν συμφωνεί η αρχική ανάλωση.')
             for m in original:
-                move(state, m['name'], -m['qty'], f"Ακύρωση #{order['id']} • {reason}", -m['value'])
+                move(state, m['name'], -m['qty'], f"Ακύρωση #{order['id']} • {reason}", -m['value'], restore=m.get('parts'))
         elif p['mode'] == 'waste':
             if order.get('held'):
                 raise ValueError('Το δελτίο είναι σε αναμονή. Επίλεξε επιστροφή υλικών.')
@@ -79,13 +79,16 @@ def service(state, p, actor, move, cost):
         order.update(status='cancelled', pending=[], reason=reason, cancelled_by=actor, cancelled=now())
     elif action == 'count':
         name = p['name']
+        location = p.get('warehouse','Κουζίνα')
         stock = state['stock'][name]
+        if location!='Κουζίνα':
+            stock = state['stores'][location].get(name,[0,0])
         delta = number(p['quantity'], 0, 10000000) - stock[0]
         if delta:
             value = cost(stock, delta) if delta > 0 else None
             if delta > 0 and value is None:
                 value = number(p['value'], 1, 100000000)
-            move(state, name, delta, 'Απογραφή • '+label(p['reason']), value)
+            move(state, name, delta, 'Απογραφή • '+label(p['reason']), value, location=location)
     elif action == 'settle':
         table = number(p['table'], 1, state['shop']['tables'])
         orders = active_orders(state, table)

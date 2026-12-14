@@ -25,6 +25,8 @@ def exercise(browser, url, password):
 
     def click(name, page=phone):
         page.get_by_role('button', name=name).first.click()
+        if name=='Έξοδος':
+            page.locator('[name=login]').wait_for()
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
 
     assert bar.get_by_role('button', name='Αποθήκη').count() == 0

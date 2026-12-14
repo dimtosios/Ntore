@@ -9,7 +9,7 @@ let zone='', covers=1, hold=false;
 let category='', station=localStorage.station || '', editor='shop', selected='';
 const main = document.querySelector('main');
 const alertBox = document.querySelector('[role=alert]');
-const pages = ['Σάλα','Κουζίνα','Ταμείο','Αποθήκη','Food cost','Ρυθμίσεις','Βάρδια','Ομάδα'];
+const pages = ['Σάλα','Κουζίνα','Ταμείο','Αποθήκη','Food cost','Ρυθμίσεις','Βάρδια','Ομάδα','Αγορές','Κρατήσεις','Παραγωγή'];
 let state, page = 0, table = 0, draft = Object.create(null), note = '', busy = false;
 const money = x => x == null ? '—' : (x/100).toLocaleString('el-GR',{style:'currency',currency:'EUR'});
 const unit = name => state.units[name];
@@ -18,6 +18,7 @@ const row = (a,b) => `<div class="row"><div>${a}</div><b>${b}</b></div>`;
 const button = (text,code,css='') => `<button class="${css}" onclick="${code}">${text}</button>`;
 function go(index, number=0) {
   if (Object.keys(draft).length && !confirm('Να απορριφθούν οι μη απεσταλμένες επιλογές;')) return;
+  if(index===0 && number && !state.bills[number]) zone='';
   covers=1; hold=false; category=''; page=index; table=number; draft=Object.create(null); note=''; alertBox.textContent='';
   render(); window.scrollTo(0,0);
   document.querySelector('nav [aria-current]')?.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -29,7 +30,7 @@ function bill(o, area) {
     return row(n+' × '+esc(name),detail);
   });
   return `<h2>Τραπέζι ${o.table} · #${o.id}</h2>`+lines+
-    (o.note ? '<p>'+esc(o.note)+'</p>' : '') + (area?'':row('Σύνολο', money(o.total)));
+    (o.note ? '<p>'+esc(o.note)+'</p>' : '') + (area?'':(o.discount?row('Έκπτωση · '+esc(o.discountReason),'−'+money(o.discount)):'')+row('Σύνολο', money(o.total)));
 }
 function printBill(id) {
   const order=state.orders.find(o=>o.id===id);
@@ -51,7 +52,7 @@ function hall() {
   const items=Object.entries(state.menu);
   if(!items.some(([,dish])=>dish.active && dish.category===category)) category='';
   return row('<h1>Τραπέζι '+table+'</h1>',button('Πίσω','go(0)'))+
-    (!state.bills[table]?`<label>Άτομα<select onchange="covers=+this.value">${join(Array.from({length:state.floor[table].seats},(_,i)=>i+1),n=>'<option '+(covers===n?'selected':'')+'>'+n+'</option>')}</select></label>`:'')+
+    (!state.bills[table] && state.seated[table]?row('Κράτηση',state.seated[table]+' άτομα'):!state.bills[table]?`<label>Άτομα<select onchange="covers=+this.value">${join(Array.from({length:state.floor[table].seats},(_,i)=>i+1),n=>'<option '+(covers===n?'selected':'')+'>'+n+'</option>')}</select></label>`:'')+
     (state.bills[table] && !Object.keys(draft).length ? transfer(table) : '')+
     '<div class="ordering"><div>'+filters(['Όλα',...new Set(items.filter(([,m])=>m.active).map(([,m])=>m.category))],category,'category')+
     '<div class="grid">'+join(items,([name,m],i)=>{
@@ -128,10 +129,10 @@ function complete(id,i,start=false) {
 function inventory() {
   return '<h1>Αποθήκη</h1>'+row('Συνολικό κόστος φύρας',money(state.waste))+
     '<article><form onsubmit="record(event)"><label>Κίνηση<select name="kind" onchange="toggleFields(this.form)"><option value="waste">Φύρα</option><option value="receive">Παραλαβή</option></select></label>'+
-    '<label>Υλικό<select name="ingredient">'+join(Object.keys(state.stock),n=>`<option value="${esc(n)}">${esc(n)} (${unit(n)})</option>`)+'</select></label>'+
+    warehousePicker()+'<label>Υλικό<select name="ingredient">'+join(Object.keys(state.stock),n=>`<option value="${esc(n)}">${esc(n)} (${unit(n)})</option>`)+'</select></label>'+
     '<label>Ποσότητα στη μονάδα του υλικού<input required type="number" min="1" name="qty"></label><label>Αιτία φύρας<input name="reason" required maxlength="120"></label><label hidden>Συνολική καθαρή αξία (€)<input disabled type="number" min="0.01" step="0.01" name="amount" required></label><button class="primary">Καταχώριση</button></form></article>'+
-    countForm()+'<h2>Υπόλοιπα</h2>'+join(Object.entries(state.stock),([name,[q,v]])=>row(esc(name)+' · '+q+' '+unit(name)+(q<=state.minimum[name]?' <span>Χαμηλό</span>':''),money(v)))+
-    '<h2>Τελευταίες κινήσεις</h2>'+join(state.moves.slice(-20).reverse(),m=>row(esc(m.reason)+' · '+esc(m.name)+' '+m.qty+' '+unit(m.name),money(m.value)));
+    countForm()+'<h2>Υπόλοιπα κουζίνας</h2>'+join(Object.entries(state.stock),([name,[q,v]])=>row(esc(name)+' · '+q+' '+unit(name)+(q<=state.minimum[name]?' <span>Χαμηλό</span>':''),money(v)))+
+    '<h2>Τελευταίες κινήσεις</h2>'+join(state.moves.slice(-20).reverse(),m=>row(esc(m.location||'Κουζίνα')+' · '+esc(m.reason)+' · '+esc(m.name)+' '+m.qty+' '+unit(m.name),money(m.value)));
 }
 function toggleFields(form) {
   for (const field of [form.reason,form.amount]) {
@@ -142,11 +143,13 @@ function toggleFields(form) {
 function record(e) {
   e.preventDefault();
   const f=e.target;
-  act({action:f.kind.value,name:f.ingredient.value,qty:Number(f.qty.value),reason:f.reason.value,value:Math.round(Number(f.amount.value)*100)});
+  act({action:f.kind.value,warehouse:f.warehouse.value,name:f.ingredient.value,qty:Number(f.qty.value),reason:f.reason.value,value:Math.round(Number(f.amount.value)*100)});
 }
 function costs() {
   return '<h1>Food cost</h1><article><h2>Όλοι οι κλειστοί λογαριασμοί</h2>'+
     row('Καθαρές πωλήσεις',money(state.sales))+row('Αναλώσεις',money(state.used))+row('Φύρα',money(state.waste))+
+    row('Πωλήσεις μείον αναλώσεις και φύρα',money(state.sales-state.used-state.waste))+
+    row('Κόστος υλικών / πωλήσεις',state.sales?(100*state.used/state.sales).toFixed(1)+'%':'—')+
     '</article><h1>Κόστος ανά μερίδα</h1><p>Υλικά ως ποσοστό της ενδεικτικής καθαρής τιμής πώλησης</p>'+
     join(Object.entries(state.menu),([name,m])=>'<article>'+row('<h2>'+esc(name)+'</h2>',m.percent==null?'Χωρίς απόθεμα':m.percent+'%')+
       join(Object.entries(m.recipe),([k,q])=>esc(k)+' '+q+' '+unit(k)+' · ')+row('Κόστος / Τιμή',money(m.cost)+' / '+money(m.price))+row('Τιμή για στόχο '+state.shop.target+'%',money(m.suggested))+'</article>');
@@ -164,7 +167,7 @@ function render() {
   document.documentElement.style.setProperty('--ink',light?'#101010':'white');
   localStorage.station=station;
   const focusSearch=document.activeElement.matches('.search input');
-  main.innerHTML=[hall,tickets,tickets,inventory,costs,settings,shiftView,team][page]();
+  main.innerHTML=[hall,tickets,tickets,inventory,costs,settings,shiftView,team,purchases,reservations,production][page]();
   const currentFilter=main.querySelector('.filters .active');
   if (currentFilter) {
     const strip=currentFilter.parentElement;
@@ -197,6 +200,12 @@ async function act(payload) {
       if(response.status===401) return loginView();
       const latest=await response.json();
       if (latest.revision===state.revision) {
+        window.scrollTo(0,0);
+        return;
+      }
+      if(page>=8 && latest.me.login===state.me.login){
+        state=latest;
+        alertBox.textContent+=' Έλεγξε τα στοιχεία πριν επαναλάβεις.';
         window.scrollTo(0,0);
         return;
       }
@@ -239,6 +248,7 @@ const illustrations={
   'Πατάτες φούρνου':'potatoes', 'Λεμονάδα':'juice', 'Κοτόπουλο σχάρας':'grill'
 };
 const paths = {
+  calendar:'M3 5h18v16H3z M7 3v4 M17 3v4 M3 10h18 M7 14h2 M12 14h2 M7 17h2',
   floor:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   chef:'M6 17v-6a4 4 0 1 1 2-7 5 5 0 0 1 8 0 4 4 0 1 1 2 7v6z M6 20h12 M10 13v-2 M14 13v-2',
   cash:'M5 3l3 2 4-2 4 2 3-2v18l-3-2-4 2-4-2-3 2z M9 9h6 M9 13h4',
@@ -280,10 +290,10 @@ function updateTime() {
 updateTime();
 setInterval(updateTime,15000);
 
-const navIcons=['floor','chef','cash','box','chart','settings','clock','people'];
+const navIcons=['floor','chef','cash','box','chart','settings','clock','people','cash','calendar','chef'];
 function navigation() {
   const me=state.me;
-  const groups=[['Λειτουργία',[0,1,2,6]],['Διαχείριση',[3,4,7,5]]];
+  const groups=[['Λειτουργία',[0,9,1,2,6]],['Διαχείριση',[8,3,10,4,7,5]]];
   document.body.classList.remove('signed-out');
   document.querySelector('#account').innerHTML=`<div class="avatar">${esc(me.login[0].toUpperCase())}</div>
     <div><b>${esc(me.login)}</b><small>${esc(me.title)}</small></div>
@@ -321,18 +331,18 @@ function floorView(open) {
   const zones=[...new Set(Object.values(state.floor).map(t=>t.area))];
   if(!zones.includes(zone)) zone='';
   const tables=Object.keys(state.floor).map(Number).filter(n=>!zone || state.floor[n].area===zone);
-  const occupied=tables.filter(n=>state.bills[n]);
-  const guests=occupied.reduce((sum,n)=>sum+state.splits[n].length,0);
+  const occupied=tables.filter(n=>state.bills[n] || state.seated[n]);
+  const guests=occupied.reduce((sum,n)=>sum+(state.splits[n]?.length||state.seated[n]),0);
   tables.sort((a,b)=>Number(!!state.bills[b])-Number(!!state.bills[a]));
   const tiles=join(tables,n=>{
     const orders=open.filter(o=>o.table===n);
     const waiting=orders.some(o=>o.held);
     const queued=orders.some(o=>o.status==='queue' && !o.held);
-    const kind=queued?'busy':waiting?'held':orders.length?'ready':'free';
-    const status={free:'Ελεύθερο',busy:'Στην κουζίνα',held:'Αναμονή εντολής',ready:'Έτοιμο'}[kind];
+    const kind=queued?'busy':waiting?'held':orders.length?'ready':state.seated[n]?'held':'free';
+    const status={free:state.seated[n]?'Άφιξη · '+state.seated[n]+' άτομα':'Ελεύθερο',busy:'Στην κουζίνα',held:orders.length?'Αναμονή εντολής':'Άφιξη · '+state.seated[n]+' άτομα',ready:'Έτοιμο'}[kind];
     const info=state.floor[n];
     const seats=(orders.length?state.splits[n].length+'/':'')+info.seats;
-    return `<button data-number="${n}" onclick="go(0,${n})" class="tile ${kind} ${orders.length?'occupied':''} ${waiting?'waiting':''}">
+    return `<button data-number="${n}" onclick="go(0,${n})" class="tile ${kind} ${orders.length||state.seated[n]?'occupied':''} ${waiting?'waiting':''}">
       <b>Τραπέζι ${n}</b><small class="capacity">${icon('people')}${seats}</small>
       ${tableGraphic(info.seats)}<small class="area">${esc(info.area)}</small>
       <div class="status"><i></i>${status}${queued&&waiting?' + αναμονή':''}</div>
@@ -489,7 +499,7 @@ async function start() {
 }
 function transfer(num) {
   const size=state.splits[num].length;
-  const targets=Array.from({length:state.shop.tables},(_,i)=>i+1).filter(n=>!state.bills[n] && state.floor[n].seats>=size);
+  const targets=Array.from({length:state.shop.tables},(_,i)=>i+1).filter(n=>!state.bills[n] && !state.seated[n] && state.floor[n].seats>=size);
   if(!targets.length) return '';
   return `<details><summary>Μεταφορά τραπεζιού</summary>
     <form onsubmit="event.preventDefault();act({action:'move',table:${num},target:+this.destination.value})">
@@ -515,7 +525,7 @@ function payment(num,total) {
       <select name="method"><option value="cash">Μετρητά</option><option value="card">Κάρτα</option></select></label>`)}
     <small>Δοκιμαστική καταγραφή όλων των μεριδίων μαζί.</small>
     <button class="primary">Κλείσιμο με διαχωρισμό</button></form></details>`;
-  return split+`<details><summary>Κλείσιμο τραπεζιού</summary>
+  return discountForm(num)+split+`<details><summary>Κλείσιμο τραπεζιού</summary>
     <form onsubmit="event.preventDefault();act({action:'settle',table:${num},cash:cents(this.cash.value)})">
     ${field('Μετρητά (€)','cash',(total/100).toFixed(2),'number',`min="0" max="${total/100}" step="0.01" required`)}
     <small>Το υπόλοιπο καταγράφεται ως κάρτα. Δεν εκτελείται χρέωση POS.</small>
@@ -523,8 +533,8 @@ function payment(num,total) {
 }
 function countForm() {
   return `<details><summary>Καταμέτρηση υλικού</summary>
-    <form onsubmit="event.preventDefault();act({action:'count',name:this.item.value,quantity:+this.physical.value,reason:this.explanation.value,value:cents(this.amount.value)})">
-    <label>Υλικό<select name="item">${join(Object.keys(state.stock),n=>`<option value="${esc(n)}">${esc(n)} (${unit(n)})</option>`)}</select></label>
+    <form onsubmit="event.preventDefault();act({action:'count',warehouse:this.warehouse.value,name:this.item.value,quantity:+this.physical.value,reason:this.explanation.value,value:cents(this.amount.value)})">
+    ${warehousePicker()}<label>Υλικό<select name="item">${join(Object.keys(state.stock),n=>`<option value="${esc(n)}">${esc(n)} (${unit(n)})</option>`)}</select></label>
     ${field('Πραγματική ποσότητα','physical','','number','required min="0"')}
     ${field('Αξία πλεονάσματος (€) μόνο για μηδενικό υπόλοιπο','amount','','number','min="0" step="0.01"')}
     ${field('Αιτία','explanation','','text','required maxlength="60"')}<button>Καταχώριση απογραφής</button></form></details>`;
@@ -547,7 +557,7 @@ function shiftView() {
     '</article><h2>Προηγούμενες βάρδιες</h2>'+join(history,s=>'<article>'+row('#'+s.id+' · '+esc(s.closer),localTime(s.closed))+
       row('Μετρητά / Κάρτα',money(s.cash)+' / '+money(s.card))+row('Διαφορά '+esc(s.reason),money(s.difference))+'</article>');
 }
-const activity={zone:'Ζώνη',start:'Έναρξη',fire:'Εντολή παρασκευής',send:'Αποστολή',settle:'Κλείσιμο τραπεζιού',cancel:'Ακύρωση',move:'Μεταφορά',ready:'Έτοιμο',
+const activity={vendor:'Προμηθευτής',purchase:'Αγορά',book:'Κράτηση',booking:'Αλλαγή κράτησης',transfer:'Διακίνηση',formula:'Συνταγή',produce:'Παραγωγή',discount:'Έκπτωση',zone:'Ζώνη',start:'Έναρξη',fire:'Εντολή παρασκευής',send:'Αποστολή',settle:'Κλείσιμο τραπεζιού',cancel:'Ακύρωση',move:'Μεταφορά',ready:'Έτοιμο',
   staff:'Πρόσβαση',open_shift:'Άνοιγμα βάρδιας',close_shift:'Κλείσιμο βάρδιας',count:'Καταμέτρηση',
   waste:'Φύρα',receive:'Παραλαβή',shop:'Κατάστημα',ingredient:'Υλικό',dish:'Μενού'};
 function detailsText(detail) {

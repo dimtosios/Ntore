@@ -6,12 +6,12 @@ import sqlite3
 import time
 
 ROLES = {
-    'owner': ('Ιδιοκτήτης', [0, 1, 2, 3, 4, 5, 6, 7],
-              'zone fire start send ready settle receive waste shop ingredient dish open_shift close_shift move cancel count staff'),
+    'owner': ('Ιδιοκτήτης', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+              'zone fire start send ready settle receive waste shop ingredient dish open_shift close_shift move cancel count staff vendor purchase book booking transfer formula produce discount'),
     'floor': ('Σέρβις', [0], 'send move fire'),
     'kitchen': ('Παρασκευή', [1], 'ready start'),
-    'cash': ('Ταμείο', [2, 6], 'settle open_shift close_shift move'),
-    'stock': ('Αποθήκη', [3, 4], 'receive waste count'),
+    'cash': ('Ταμείο', [2, 6, 9], 'book booking settle open_shift close_shift move'),
+    'stock': ('Αποθήκη', [3, 4, 8, 10], 'vendor purchase transfer formula produce receive waste count'),
 }
 
 
@@ -99,7 +99,13 @@ def project(db, s, actor, role):
         s['team'] = db.execute('select login,role,enabled from staff order by login').fetchall()
         s['events'] = db.execute('select created,actor,action,detail from events order by revision desc limit 60').fetchall()
         return
+    if role != 'cash':
+        s.pop('bookings')
+    if role not in ('cash','floor'):
+        s.pop('seated')
     if role != 'stock':
+        for k in ('documents','suppliers','stores','lots','production','formulas'):
+            s.pop(k)
         for k in ('stock','moves','minimum','units','sales','used','waste'):
             s.pop(k, None)
         for dish in s['menu'].values():
@@ -118,6 +124,8 @@ def project(db, s, actor, role):
         order.pop('cost', None)
         if role == 'kitchen':
             order.pop('total', None)
+            order.pop('discount', None)
+            order.pop('discountReason', None)
             order['lines'] = [line[:2] for line in order['lines']]
     if role == 'kitchen':
         s['bills'] = {}

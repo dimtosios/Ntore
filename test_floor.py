@@ -90,3 +90,86 @@ class FloorTests(unittest.TestCase):
         self.submit('tameio','settle',table=22,methods=['card','cash','cash'])
         self.assertEqual(self.state['orders'][-1]['cash'],266)
         self.assertEqual(self.state['orders'][-1]['card'],134)
+
+    def test_booking_lifecycle_and_permissions(self):
+        first=self.state['bookings'][0]
+        with self.assertRaisesRegex(ValueError,'ίδια ώρα'):
+            self.submit('tameio','book',table=5,guests=2,name='Τεστ',start=first['start'],minutes=60)
+        with self.assertRaises(ValueError):
+            self.submit('sala','booking',id=1,status='seated')
+        self.submit('tameio','booking',id=1,status='seated')
+        with self.assertRaises(ValueError):
+            self.submit('manager','zone',first=5,last=5,seats=1,area='Μπαρ')
+        self.submit('sala','send',table=5,items={'Μπρουσκέτα':2})
+        self.assertEqual(self.state['stock']['Σάλτσα ντομάτας'][0],1010)
+        self.assertEqual(self.state['splits'][5],[600,600])
+        with self.assertRaises(ValueError):
+            self.submit('sala','move',table=5,target=22)
+        self.submit('sala','move',table=5,target=6)
+        self.submit('manager','discount',table=6,rate=10,reason='Προσφορά')
+        self.submit('chef','ready',id=7,station='Κρύα κουζίνα')
+        self.submit('tameio','settle',table=6,methods=['cash','card'])
+        self.assertEqual(self.state['orders'][-1]['cash'],540)
+        self.assertEqual(self.state['bookings'][0]['status'],'completed')
+        for role in ('sala','chef','stock','tameio'):
+            data=server.transact(token=self.tokens[role])
+            self.assertEqual('documents' in data,role=='stock')
+            self.assertEqual('bookings' in data,role=='tameio')
+            self.assertEqual('lots' in data,role=='stock')
+
+    def test_partial_invoice_atomicity_and_retry(self):
+        args=dict(kind='INV',ref='TEST',supplier=1,source=1,date=self.state['documents'][0]['date'])
+        line=dict(name='Πατάτα',qty=2000,net=301,rate=13)
+        with self.assertRaises(ValueError):
+            self.submit('stock','purchase',**args,lines=[line,dict(line,name='Ντομάτα')])
+        self.assertEqual(server.transact(),self.state)
+        request=dict(action='purchase',revision=self.state['revision'],key=secrets.token_hex(),**args,lines=[line])
+        for _ in range(2):
+            server.transact(request,token=self.tokens['stock'])
+        old=self.state
+        self.state=server.transact()
+        self.assertEqual(self.state['stock']['Πατάτα'][0],old['stock']['Πατάτα'][0]+2000)
+        self.assertEqual(self.state['suppliers'][0]['balance'],1579+340)
+        with self.assertRaisesRegex(ValueError,'ήδη'):
+            self.submit('manager','purchase',**args,lines=[line])
+        args.update(kind='RETURN',source=7)
+        for i,q in enumerate([1,1000,999]):
+            args['ref']='R'+str(i)
+            self.submit('stock','purchase',**args,lines=[dict(name='Πατάτα',qty=q)])
+        self.assertEqual(self.state['suppliers'][0]['balance'],1579)
+        self.assertEqual(self.state['documents'][6]['credited'],340)
+        with self.assertRaises(ValueError):
+            self.submit('stock','purchase',kind='CREDIT',source=7,ref='CR',supplier=1,
+                        amount=1,date=args['date'],reason='extra')
+
+    def test_lot_restore_and_expiry(self):
+        def lots():
+            return sum(x['qty'] for x in self.state['lots'] if x['lot']=='Σ-01')
+        self.submit('sala','send',table=1,items={'Μπρουσκέτα':1})
+        self.assertEqual(lots(),1080)
+        self.submit('manager','cancel',id=7,mode='restore',reason='Διόρθωση')
+        self.assertEqual(lots(),1150)
+        self.submit('stock','purchase',kind='INV',date='2020-01-01',ref='OLD',supplier=1,
+                    lines=[dict(name='Σάλτσα ντομάτας',qty=10000,net=500,rate=13,expiry='2020-01-02')])
+        self.assertEqual(self.state['menu']['Μπρουσκέτα']['available'],16)
+        with self.assertRaises(ValueError):
+            self.submit('sala','send',table=1,items={'Μπρουσκέτα':17})
+        self.submit('stock','waste',name='Σάλτσα ντομάτας',qty=10000,reason='Έληξε')
+        self.assertEqual(lots(),1150)
+
+    def test_transfer_waste_count(self):
+        self.submit('stock','waste',name='Φέτα',warehouse='Ψυγείο',qty=50,reason='Φύρα')
+        self.submit('stock','count',name='Φέτα',warehouse='Ψυγείο',quantity=945,reason='Ζύγιση')
+        self.submit('stock','transfer',name='Φέτα',qty=800,**{'from':'Ψυγείο','to':'Κουζίνα'})
+        self.assertEqual(self.state['stores']['Ψυγείο']['Φέτα'][0],145)
+        self.assertEqual(sum(l['qty'] for l in self.state['lots'] if l['location']=='Ψυγείο'),145)
+        with self.assertRaises(ValueError):
+            self.submit('stock','transfer',name='Φέτα',qty=146,**{'from':'Ψυγείο','to':'Κουζίνα'})
+
+    def test_full_rehearsal(self):
+        import simulation
+        snapshot=simulation.simulate()
+        self.assertEqual(snapshot['sales'],121270)
+        self.assertEqual(snapshot['used'],19741)
+        self.assertEqual(snapshot['shifts'][0]['counted'],74118)
+        self.assertEqual(self.state, server.transact())
