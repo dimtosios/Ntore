@@ -200,6 +200,8 @@ def transact(p=None, *, token=None):
 
 
 class Handler(BaseHTTPRequestHandler):
+    cookie_name = "ntore"
+
     def reply(self, body, mime='application/json', status=200, cookie=None):
         self.send_response(status)
         self.send_header('Content-Type', mime + '; charset=utf-8')
@@ -209,12 +211,12 @@ class Handler(BaseHTTPRequestHandler):
         if cookie is not None:
             flags = '; Secure' if getattr(self.server, 'secure', False) else ''
             life = 43200 if cookie else 0
-            self.send_header('Set-Cookie', f'ntore={cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age={life}{flags}')
+            self.send_header('Set-Cookie', f'{self.cookie_name}={cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age={life}{flags}')
         self.end_headers()
         self.wfile.write(body)
 
     def token(self):
-        item = SimpleCookie(self.headers.get('Cookie','')).get('ntore')
+        item = SimpleCookie(self.headers.get('Cookie','')).get(self.cookie_name)
         return item.value if item else ''
 
     def do_GET(self):
@@ -231,6 +233,9 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
+    def authenticate(self, payload):
+        return access.login(DB, payload['login'], payload['password'])
+
     def do_POST(self):
         if self.path not in ('/action','/login','/logout') or self.headers.get('Content-Type') != 'application/json':
             return self.send_error(400)
@@ -242,7 +247,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(payload, dict):
                 return self.send_error(400)
             if self.path == '/login':
-                token = access.login(DB, payload['login'], payload['password'])
+                token = self.authenticate(payload)
                 return self.reply(b'{}', cookie=token)
             if self.path == '/logout':
                 with sqlite3.connect(DB) as db:

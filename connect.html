@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="el">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ντορέ · Σύνδεση Android</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+body.signed-out{padding:5vh 18px}
+article{max-width:680px;margin:auto;padding:clamp(20px,5vw,44px)}
+h1{margin-top:16px}
+#qr{float:right;margin:0 0 15px 20px}
+#qr svg{display:block;width:190px;height:auto}
+code{font-size:18px;user-select:all;overflow-wrap:anywhere}
+p{margin:12px 0}
+a{display:block;clear:both;text-decoration:none;padding:14px;text-align:center;border-radius:12px}
+@media(max-width:540px){#qr{float:none;margin:auto}}
+</style>
+<body class="signed-out">
+<article>
+<img src="/icon.svg" width="44" height="44" alt="Ντορέ">
+<h1>Σύνδεση Android</h1>
+<p id="progress">Ετοιμάζεται η δοκιμαστική βάρδια…</p>
+<div id="instructions" hidden>
+<div id="qr"></div>
+<p>Σύνδεσε το κινητό στο ίδιο ιδιωτικό Wi-Fi και σάρωσε το QR με την κάμερα. Θα ανοίξει η σάλα στο Chrome.</p>
+<p>Εναλλακτικά, πληκτρολόγησε στο Chrome</p>
+<code id="address"></code>
+<p>Χρήστης <b>sala</b><br>Προσωρινός κωδικός <code id="code"></code></p>
+<a class="primary" href="/" target="_blank" rel="noopener">Διαχείριση στον υπολογιστή</a>
+<p>Δοκίμασε το τραπέζι 1 με μία λεμονάδα. Στη διαχείριση επίλεξε Κουζίνα → Μπαρ και πάτησε Έτοιμο στο δελτίο του 1.</p>
+<small>Τοπικό HTTP για προσωρινή προσομοίωση. Χρησιμοποίησε μόνο εικονικά δεδομένα. Κράτησε ανοιχτό το τερματικό.</small>
+</div>
+</article>
+<script src="/qr.js"></script>
+<script>
+async function pair(){
+  const response=await fetch('/pair',{method:'POST',headers:{'Content-Type':'application/json','X-Pair':location.hash.slice(1)},body:'{}'});
+  if(!response.ok) throw Error();
+  const phone=await response.json();
+  document.querySelector('#address').textContent=phone.url;
+  document.querySelector('#code').textContent=phone.code;
+  document.querySelector('#instructions').hidden=false;
+  document.querySelector('#progress').hidden=true;
+  const qr=qrcode(0,'M');
+  qr.addData(phone.url+'#training='+phone.code);
+  qr.make();
+  document.querySelector('#qr').innerHTML=qr.createSvgTag(5,20);
+}
+pair().catch(()=>{document.querySelector('#progress').textContent='Άνοιξε ξανά τον σύνδεσμο από το τερματικό.';});
+</script>
+</body></html>

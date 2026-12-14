@@ -228,7 +228,8 @@ async function refresh() {
       render();
       return;
     }
-    if ([3,5,7].includes(page) || table || main.querySelector('details[open]') ||
+    if (table && !Object.keys(draft).length && table>latest.shop.tables) table=0;
+    if ([3,5,7].includes(page) || (table && Object.keys(draft).length) || main.querySelector('details[open]') ||
         (page===6 && main.querySelector('form[data-edited]'))) return;
     if (!state || latest.revision>state.revision || (page===1 && latest.revision===state.revision && Math.floor(Date.now()/60000)!==lastMinute)) {state=latest; render();}
   } catch {alertBox.textContent='Αδυναμία σύνδεσης στον διακομιστή.';}
@@ -350,6 +351,9 @@ function floorView(open) {
 
 start();
 setInterval(refresh,3500);
+document.addEventListener('visibilitychange',()=>{
+  if (!document.hidden) refresh();
+});
 
 function field(title,key,value,type='text',extra='') {
   return `<label>${esc(title)}<input name="${key}" type="${type}" value="${esc(value)}" ${extra}></label>`;
@@ -462,6 +466,16 @@ async function logout() {
 }
 async function start() {
   try {
+    const code=location.hash.match(/^#training=(\d{10})$/);
+    if(document.body.dataset.training==='phone' && code) {
+      history.replaceState(null,'','/');
+      const login=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({login:'sala',password:code[1]})});
+      if(!login.ok) {
+        alertBox.textContent='Ο κωδικός έληξε. Σάρωσε το νέο QR στον υπολογιστή.';
+        return loginView();
+      }
+    }
     const response=await fetch('/state');
     if(response.status===401) return loginView();
     state=await response.json();
