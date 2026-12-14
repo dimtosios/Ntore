@@ -20,6 +20,7 @@ function go(index, number=0) {
   if (Object.keys(draft).length && !confirm('Να απορριφθούν οι μη απεσταλμένες επιλογές;')) return;
   covers=1; hold=false; category=''; page=index; table=number; draft=Object.create(null); note=''; alertBox.textContent='';
   render(); window.scrollTo(0,0);
+  document.querySelector('nav [aria-current]')?.scrollIntoView({block:'nearest',inline:'nearest'});
 }
 function bill(o, area) {
   const lines=join(o.lines,([name,n,total],index)=>{
@@ -46,42 +47,32 @@ function edit(index, delta) {
 }
 function hall() {
   const open=state.orders.filter(o=>['queue','ready'].includes(o.status));
-  if (!table) {
-    const zones=[...new Set(Object.values(state.floor).map(t=>t.area))];
-    if(!zones.includes(zone)) zone='';
-    const tables=Object.keys(state.floor).map(Number).filter(n=>!zone || state.floor[n].area===zone);
-    const occupied=tables.filter(n=>state.bills[n]);
-    const guests=occupied.reduce((sum,n)=>sum+(open.find(o=>o.table===n)?.guests||1),0);
-    return row('<h1>Τραπέζια</h1>',occupied.length+' / '+tables.length+' ανοιχτά · '+guests+' άτομα')+
-      filters(['Όλοι οι χώροι',...zones],zone,'zone')+
-      '<div class="grid floor">'+join(tables,n=>{
-        const orders=open.filter(o=>o.table===n);
-        const waiting=orders.some(o=>o.held);
-        const queued=orders.some(o=>o.status==='queue' && !o.held);
-        const status=queued && waiting?'Στην κουζίνα · σε αναμονή':queued?'Στην κουζίνα':waiting?'Αναμονή εντολής':orders.length?'Έτοιμο':'Ελεύθερο';
-        const info=state.floor[n];
-        return button(`<small>${esc(info.area)} · ${orders.length?(orders[0].guests||1)+'/':''}${info.seats} θέσεις</small>
-          <b>Τραπέζι ${n}</b><small>${status}</small>${orders.length?money(state.bills[n].total):''}`,
-          'go(0,'+n+')','tile '+(queued?'busy':waiting?'held':orders.length?'ready':''));
-      })+'</div>';
-  }
+  if (!table) return floorView(open);
   const items=Object.entries(state.menu);
+  if(!items.some(([,dish])=>dish.active && dish.category===category)) category='';
   return row('<h1>Τραπέζι '+table+'</h1>',button('Πίσω','go(0)'))+
     (!state.bills[table]?`<label>Άτομα<select onchange="covers=+this.value">${join(Array.from({length:state.floor[table].seats},(_,i)=>i+1),n=>'<option '+(covers===n?'selected':'')+'>'+n+'</option>')}</select></label>`:'')+
     (state.bills[table] && !Object.keys(draft).length ? transfer(table) : '')+
-    filters(['Όλα',...new Set(items.map(([,m])=>m.category))],category,'category')+
+    '<div class="ordering"><div>'+filters(['Όλα',...new Set(items.filter(([,m])=>m.active).map(([,m])=>m.category))],category,'category')+
     '<div class="grid">'+join(items,([name,m],i)=>{
       if (!m.active || (category && category!==m.category)) return '';
-      const info='<b>'+esc(name)+'</b>'+money(m.price);
+      const picture=Object.hasOwn(illustrations,name)?illustrations[name]:'plate';
+      const info=`<div class="dish-art ${picture}" aria-hidden="true"><i></i></div><b>${esc(name)}</b><div class="price">${money(m.price)}${icon('plus')}</div>`;
       if (!m.available) return '<button class="tile" disabled>'+info+'<small>Εξαντλήθηκε</small></button>';
-      return button(info+'<small>'+m.available+' διαθέσιμα ＋</small>','edit('+i+',1)','tile');
+      return button(info+'<small>'+m.available+' διαθέσιμα</small>','edit('+i+',1)','tile');
     })+'</div>'+
+    '</div><div class="basket">'+
     (Object.keys(draft).length ? '<article><h2>Νέα παραγγελία</h2>'+
-      join(Object.entries(draft),([name,n])=>row(n+' × '+esc(name),button('−','edit('+Object.keys(state.menu).indexOf(name)+',-1)')))+
+      join(Object.entries(draft),([name,n])=>row(n+' × '+esc(name),button('−','edit('+Object.keys(state.menu).indexOf(name)+',-1)')+button('+','edit('+Object.keys(state.menu).indexOf(name)+',1)')))+
       `<label>Σχόλιο κουζίνας<input maxlength="150" value="${esc(note)}" oninput="note=this.value"></label>`+
       `<label><input type="checkbox" onchange="hold=this.checked;render()" ${hold?'checked':''}> Αναμονή για επόμενο πιάτο</label>`+
-      (state.shiftOpen?button(hold?'Καταχώριση σε αναμονή':'Αποστολή στην κουζίνα','sendOrder()','primary'):'Αναμονή ανοίγματος βάρδιας')+'</article>':'')+
-    join(open.filter(o=>o.table===table),o=>'<article>'+bill(o)+(o.held?button('Ξεκίνα τώρα',`act({action:'fire',id:${o.id}})`,'primary'):o.status==='queue'?'Στην κουζίνα':'Έτοιμο')+'</article>');
+      (state.shiftOpen?button(hold?'Καταχώριση σε αναμονή':'Αποστολή στην κουζίνα','sendOrder()','primary'):'Αναμονή ανοίγματος βάρδιας')+'</article>':state.bills[table]?'':'<article class="empty">'+icon('cash')+'<h2>Νέα παραγγελία</h2>Επίλεξε είδη από το μενού.</article>')+
+    join(open.filter(o=>o.table===table),o=>'<article>'+bill(o)+(o.held?button('Ξεκίνα τώρα',`act({action:'fire',id:${o.id}})`,'primary'):o.status==='queue'?'Στην κουζίνα' :'Έτοιμο')+'</article>')+'</div></div>'+
+    (Object.keys(draft).length?button('Παραγγελία · '+Object.values(draft).reduce((sum,n)=>sum+n,0),'showBasket()','jump'):'');
+}
+function showBasket() {
+  document.querySelector('.basket').scrollIntoView({block:'start'});
+  document.querySelector('.jump').hidden=true;
 }
 function filters(options, current, key) {
   return '<div class="filters">'+join(options,(v,i)=>button(esc(v),
@@ -162,7 +153,7 @@ function costs() {
 }
 function render() {
   if (!state.me.pages.includes(page)) page=state.me.pages[0];
-  document.querySelector('#account').innerHTML=esc(state.me.login)+' · '+esc(state.me.title)+' '+button('Έξοδος','logout()');
+  navigation();
   lastMinute=Math.floor(Date.now()/60000);
   document.querySelector('strong').textContent=state.shop.title;
   document.title=state.shop.title+' · '+pages[page];
@@ -172,8 +163,17 @@ function render() {
   const light=0.2126*r+0.7152*g+0.0722*b>0.179;
   document.documentElement.style.setProperty('--ink',light?'#101010':'white');
   localStorage.station=station;
-  document.querySelector('nav').innerHTML=join(state.me.pages,i=>button(pages[i],'go('+i+')',i===page?'active':''));
+  const focusSearch=document.activeElement.matches('.search input');
   main.innerHTML=[hall,tickets,tickets,inventory,costs,settings,shiftView,team][page]();
+  const currentFilter=main.querySelector('.filters .active');
+  if (currentFilter) {
+    const strip=currentFilter.parentElement;
+    strip.scrollLeft=currentFilter.offsetLeft-strip.offsetLeft-(strip.clientWidth-currentFilter.offsetWidth)/2;
+  }
+  if(!page && !table) {
+    filterTables();
+    if(focusSearch) main.querySelector('.search input').focus({preventScroll:true});
+  }
   if(page===3) toggleFields(main.querySelector('form'));
 }
 function sendOrder() { act({action:'send',table,items:draft,note,guests:covers,hold}); }
@@ -233,6 +233,121 @@ async function refresh() {
     if (!state || latest.revision>state.revision || (page===1 && latest.revision===state.revision && Math.floor(Date.now()/60000)!==lastMinute)) {state=latest; render();}
   } catch {alertBox.textContent='Αδυναμία σύνδεσης στον διακομιστή.';}
 }
+const illustrations={
+  'Ντάκος':'dakos', 'Χωριάτικη':'salad', 'Φέτα λαδορίγανη':'feta',
+  'Πατάτες φούρνου':'potatoes', 'Λεμονάδα':'juice', 'Κοτόπουλο σχάρας':'grill'
+};
+const paths = {
+  floor:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+  chef:'M6 17v-6a4 4 0 1 1 2-7 5 5 0 0 1 8 0 4 4 0 1 1 2 7v6z M6 20h12 M10 13v-2 M14 13v-2',
+  cash:'M5 3l3 2 4-2 4 2 3-2v18l-3-2-4 2-4-2-3 2z M9 9h6 M9 13h4',
+  box:'M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5',
+  chart:'M4 20v-7h3v7z M11 20V4h3v16z M18 20V9h3v11z',
+  settings:'M3 6h4m4 0h10 M3 12h10m4 0h4 M3 18h4m4 0h10 M11 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M17 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M11 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+  clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2',
+  people:'M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M2 20v-1a7 5 0 0 1 14 0v1 M17 5a3 3 0 0 1 0 6 M18 15q4 1 4 5',
+  exit:'M10 3H4v18h6 M10 12h11m-5-5 5 5-5 5',
+  moon:'M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z',
+  sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
+  list:'M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6',
+  plus:'M5 12h14M12 5v14'
+};
+function icon(key) {
+  return `<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[key]}"/></svg>`;
+}
+const darkPreference=matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const dark=localStorage.theme?localStorage.theme==='dark':darkPreference.matches;
+  document.documentElement.dataset.theme=dark?'dark':'light';
+  const control=document.querySelector('#theme');
+  control.innerHTML=icon(dark?'sun':'moon');
+  control.title=dark?'Φωτεινή εμφάνιση':'Σκούρα εμφάνιση';
+  control.setAttribute('aria-label',control.title);
+}
+function toggleTheme() {
+  localStorage.theme=document.documentElement.dataset.theme==='dark'?'light':'dark';
+  applyTheme();
+}
+applyTheme();
+darkPreference.addEventListener('change',applyTheme);
+function updateTime() {
+  document.querySelector('time').textContent=new Date().toLocaleString('el-GR',{
+    weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'
+  });
+}
+updateTime();
+setInterval(updateTime,15000);
+
+const navIcons=['floor','chef','cash','box','chart','settings','clock','people'];
+function navigation() {
+  const me=state.me;
+  const groups=[['Λειτουργία',[0,1,2,6]],['Διαχείριση',[3,4,7,5]]];
+  document.body.classList.remove('signed-out');
+  document.querySelector('#account').innerHTML=`<div class="avatar">${esc(me.login[0].toUpperCase())}</div>
+    <div><b>${esc(me.login)}</b><small>${esc(me.title)}</small></div>
+    <button aria-label="Έξοδος" title="Έξοδος" onclick="logout()">${icon('exit')}</button>`;
+  document.querySelector('#shift').innerHTML=`<i class="${state.shiftOpen?'live':''}"></i>${state.shiftOpen?'Ανοιχτή βάρδια':'Κλειστή βάρδια'}<small>Δοκιμαστική λειτουργία</small>`;
+  const nav=document.querySelector('nav');
+  const previous=nav.scrollLeft;
+  nav.innerHTML=join(groups,([title,items])=>{
+    const visible=items.filter(i=>me.pages.includes(i));
+    if(!visible.length) return '';
+    return '<small>'+title+'</small>'+join(visible,i=>
+      `<button onclick="go(${i})" ${page===i?'aria-current="page"':''}><i class="nav${i}">${icon(navIcons[i])}</i>${pages[i]}</button>`);
+  });
+  nav.scrollLeft=previous;
+  main.dataset.page=page;
+}
+let layout=localStorage.floorLayout==='list'?'list':'grid';
+let floorFilter='', query='';
+function tableGraphic(seats) {
+  const count=Math.min(seats,8);
+  const chairs=Array.from({length:count},(_,i)=>
+    `<i style="transform:rotate(${i*360/count}deg) translateY(-30px)"></i>`).join('');
+  return `<div class="plan" aria-hidden="true">${chairs}<div class="surface"><i></i><i></i></div></div>`;
+}
+function filterTables() {
+  let matches=0;
+  for(const item of main.querySelectorAll('.floor .tile')) {
+    item.hidden=!!((query && !item.dataset.number.startsWith(query)) ||
+      (floorFilter && !item.classList.contains(floorFilter)));
+    if(!item.hidden) matches++;
+  }
+  main.querySelector('.no-results').hidden=matches>0;
+}
+function floorView(open) {
+  const zones=[...new Set(Object.values(state.floor).map(t=>t.area))];
+  if(!zones.includes(zone)) zone='';
+  const tables=Object.keys(state.floor).map(Number).filter(n=>!zone || state.floor[n].area===zone);
+  const occupied=tables.filter(n=>state.bills[n]);
+  const guests=occupied.reduce((sum,n)=>sum+state.splits[n].length,0);
+  tables.sort((a,b)=>Number(!!state.bills[b])-Number(!!state.bills[a]));
+  const tiles=join(tables,n=>{
+    const orders=open.filter(o=>o.table===n);
+    const waiting=orders.some(o=>o.held);
+    const queued=orders.some(o=>o.status==='queue' && !o.held);
+    const kind=queued?'busy':waiting?'held':orders.length?'ready':'free';
+    const status={free:'Ελεύθερο',busy:'Στην κουζίνα',held:'Αναμονή εντολής',ready:'Έτοιμο'}[kind];
+    const info=state.floor[n];
+    const seats=(orders.length?state.splits[n].length+'/':'')+info.seats;
+    return `<button data-number="${n}" onclick="go(0,${n})" class="tile ${kind} ${orders.length?'occupied':''} ${waiting?'waiting':''}">
+      <b>Τραπέζι ${n}</b><small class="capacity">${icon('people')}${seats}</small>
+      ${tableGraphic(info.seats)}<small class="area">${esc(info.area)}</small>
+      <div class="status"><i></i>${status}${queued&&waiting?' + αναμονή':''}</div>
+      ${orders.length?'<em>'+money(state.bills[n].total)+'</em>':''}</button>`;
+  });
+  return `<div class="row heading"><div><h1>Τραπέζια</h1>
+      <small>${occupied.length} από ${tables.length} ανοιχτά · ${guests} άτομα</small></div>
+      <div class="tools"><label class="search">${icon('search')}<input type="search" inputmode="numeric" aria-label="Αριθμός τραπεζιού" placeholder="Αρ. τραπεζιού" value="${esc(query)}" oninput="query=this.value.trim();filterTables()"></label>
+      <div class="switch">${join(['grid','list'],v=>`<button aria-label="${v==='grid'?'Πλέγμα':'Λίστα'}" aria-pressed="${v===layout}" onclick="layout=localStorage.floorLayout='${v}';render()">${icon(v==='grid'?'floor':'list')}</button>`)}</div></div></div>
+    <div class="toolbar">${filters(['Όλοι οι χώροι',...zones],zone,'zone')}
+    <select aria-label="Κατάσταση" onchange="floorFilter=this.value;filterTables()">
+      ${join(Object.entries({'':'Όλες οι καταστάσεις',occupied:'Ανοιχτά',free:'Ελεύθερα',busy:'Σε παρασκευή',waiting:'Σε αναμονή',ready:'Έτοιμα'}),([key,text])=>`<option value="${key}" ${key===floorFilter?'selected':''}>${text}</option>`)}</select></div>
+    <div class="grid floor ${layout==='list'?'compact':''}">${tiles}</div>
+    <p class="no-results" hidden>Δεν βρέθηκε τραπέζι. ${button('Καθαρισμός φίλτρων',"query=zone=floorFilter='';render()")}</p>`;
+}
+
 start();
 setInterval(refresh,3500);
 
@@ -313,6 +428,8 @@ function saveSettings(event) {
 }
 
 function loginView() {
+  document.body.classList.add('signed-out');
+  document.querySelector('#shift').textContent='Δοκιμαστική λειτουργία';
   state=null;
   page=0;
   draft=Object.create(null);
@@ -321,7 +438,7 @@ function loginView() {
   selected='';
   for (const selector of ['nav','#account','#paper']) document.querySelector(selector).replaceChildren();
   main.inert=false;
-  main.innerHTML=`<article class="login"><h1>Σύνδεση</h1><form onsubmit="signIn(event)">
+  main.innerHTML=`<article class="login"><div class="art"><div class="sun"></div><div class="sea"></div><div class="coast"></div><div class="shore"></div><div class="wordmark">Ντορέ.</div></div><form onsubmit="signIn(event)"><img src="/icon.svg" width="48" height="48" alt=""><h1>Σύνδεση</h1>
     <label>Χρήστης<input name="login" required autocomplete="username"></label>
     <label>Κωδικός<input name="password" type="password" required autocomplete="current-password"></label>
     <button class="primary">Είσοδος</button></form></article>`;

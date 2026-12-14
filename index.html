@@ -1,7 +1,30 @@
-<!doctype html><html lang="el"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.svg"><meta name="theme-color" content="#14584d">
-<title>Ντορέ • Σάλα</title><link rel="stylesheet" href="/style.css">
-<header><strong>Ντορέ<span>.</span></strong><small>Δοκιμαστική λειτουργία</small><div id="account"></div></header>
-<nav></nav><p role="alert"></p><main></main><section id="paper"></section>
-<script src="/app.js"></script></html>
+<!doctype html>
+<html lang="el">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg">
+  <meta name="theme-color" content="#14584d">
+  <title>Ντορέ • Σάλα</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="signed-out">
+  <aside>
+    <div class="identity"><img src="/icon.svg" width="38" height="38" alt=""><strong>Ντορέ</strong></div>
+    <nav aria-label="Ενότητες"></nav>
+    <div id="account"></div>
+  </aside>
+  <div class="workspace">
+    <header>
+      <div id="shift"></div>
+      <time></time>
+      <button id="theme" onclick="toggleTheme()"></button>
+    </header>
+    <p role="alert"></p>
+    <main></main>
+  </div>
+  <section id="paper"></section>
+  <script src="/app.js"></script>
+</body>
+</html>

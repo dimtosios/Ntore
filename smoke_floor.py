@@ -25,6 +25,19 @@ def exercise(browser, url, password):
     click('Είσοδος')
     page.locator('.floor').wait_for()
     assert page.locator('.tile').count() == 50
+    page.get_by_label('Αριθμός τραπεζιού').fill('24')
+    assert page.locator('.floor .tile:visible').count() == 1
+    page.get_by_label('Αριθμός τραπεζιού').fill('')
+    page.get_by_label('Κατάσταση', exact=True).select_option('occupied')
+    assert page.locator('.floor .tile:visible').count() == 4
+    click('Λίστα')
+    assert page.locator('.floor.compact .tile:visible').count() == 4
+    click('Σκούρα εμφάνιση')
+    page.reload()
+    page.locator('.floor.compact').wait_for()
+    assert page.locator('html').get_attribute('data-theme') == 'dark'
+    click('Φωτεινή εμφάνιση')
+    click('Πλέγμα')
     click('Βεράντα')
     assert page.locator('.tile').count() == 15
     page.get_by_text('Τραπέζι 24', exact=True).click()
