@@ -1,0 +1,39 @@
+*{box-sizing:border-box}
+body{background:#f6f4ed;color:#173c36;margin:auto;max-width:1000px;padding:0 16px 60px;font:16px/1.45 system-ui}
+header,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header{padding:18px 0}
+strong,h1{font: bold 36px Georgia;letter-spacing:-1px;margin:12px 0}
+span,[role=alert]{color:#a84422}
+small{color:#536761}
+nav{flex-wrap:wrap;border-bottom:1px solid #d6ddd4;padding-bottom:14px}
+button,input,select{background:white;border:1px solid #d7dfd8;border-radius:12px;color:inherit;padding:12px;font:inherit;min-height:48px;max-width:100%}
+button{cursor:pointer;font-weight:600;touch-action:manipulation}
+button:hover{border-color:#227563}
+button:active{transform:scale(.97)}
+nav button{flex:auto}
+.active,.primary{background:#14584d;color:white}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:12px}
+.tile{display:grid;gap:8px;text-align:left;min-height:105px;padding:16px;background:#fffefa}
+.tile b{font-size:20px}
+.busy{background:#fbe2c7;border-color:#efcba2}
+.ready{background:#c9e8d6}
+article{background:#fff;border-radius:16px;padding:18px;margin:14px 0;border:1px solid #e3e3da;overflow-wrap:anywhere}
+.row{padding:9px 0;flex-wrap:wrap}
+h2{font-size:20px;margin:4px 0 12px}
+label,input,select,.primary{display:block;width:100%;margin:7px 0}
+form{max-width:540px}
+#paper{display:none}
+@media(max-width:550px){.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.tile{padding:12px}.tile b{font-size:17px}nav button{padding:9px;font-size:14px}h1{font-size:29px}}
+@media print{body>*{display:none!important}#paper{display:block!important}body{background:white;color:black;padding:0}button{display:none}}
+[hidden]{display:none!important}
+:root{--brand:#176052}
+.active,.primary{background:var(--brand);color:var(--ink,white)}
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+input[type=checkbox]{display:inline;width:22px;min-height:22px;vertical-align:middle}
+input[type=color]{padding:4px}
+button:disabled{opacity:.6;cursor:default}
+strong{overflow-wrap:anywhere}
+.late{border:2px solid #c84923}
+.grid:has(article){grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr))}
+nav{position:sticky;top:0;background:#f6f4ed;padding-top:8px;z-index:1}
+@media print{#paper{overflow-wrap:anywhere}}

@@ -1,0 +1,88 @@
+"""Store settings are versioned with the restaurant state."""
+import re
+from math import ceil
+
+
+def label(value):
+    if not isinstance(value, str) or not 1 <= len(value.strip()) <= 60:
+        raise ValueError('Χρειάζεται ονομασία έως 60 χαρακτήρες.')
+    if value.strip() in ('__proto__', 'constructor', 'prototype'):
+        raise ValueError('Διάλεξε διαφορετική ονομασία.')
+    return value.strip()
+
+
+def number(value, lower, upper):
+    if type(value) is not int or not lower <= value <= upper:
+        raise ValueError(f'Επίτρεπτες τιμές από {lower} έως {upper}.')
+    return value
+
+
+def migrate(s, menu):
+    if 'shop' in s:
+        return
+    s['shop'] = dict(title='Ντορέ', tables=12, target=30, color='#176052', minutes=15)
+    s['units'] = {k: 'ml' if k in ('Σόδα', 'Ελαιόλαδο') else 'g' for k in s['stock']}
+    s['minimum'] = {k: 500 for k in s['stock']}
+    s['catalog'] = {}
+    for name, (price, recipe) in menu.items():
+        bar = name == 'Λεμονάδα'
+        s['catalog'][name] = dict(price=price, recipe=recipe, active=True,
+                                  station='Μπαρ' if bar else 'Κουζίνα',
+                                  category='Ποτά' if bar else 'Φαγητό')
+    for order in s['orders']:
+        order['stations'] = ['Κουζίνα'] * len(order['lines'])
+        order['pending'] = ['Κουζίνα'] if order['status'] == 'queue' else []
+
+
+def configure(s, p):
+    action = p['action']
+    if action == 'shop':
+        tables = number(p['tables'], 1, 200)
+        if any(o['table'] > tables and o['status'] != 'closed' for o in s['orders']):
+            raise ValueError('Υπάρχουν ανοικτά τραπέζια εκτός της νέας αρίθμησης.')
+        if not re.fullmatch('#[0-9a-fA-F]{6}', p['color']):
+            raise ValueError('Μη έγκυρο χρώμα.')
+        s['shop'] = dict(title=label(p['title']), tables=tables, color=p['color'],
+                         target=number(p['target'], 1, 100), minutes=number(p['minutes'], 1, 240))
+        return
+    name = label(p['name'])
+    if action == 'ingredient':
+        if p['unit'] not in ('g', 'ml', 'τεμ.') or s['units'].get(name, p['unit']) != p['unit']:
+            raise ValueError('Η μονάδα υπάρχοντος υλικού παραμένει σταθερή.')
+        s['stock'].setdefault(name, [0, 0])
+        s['units'][name] = p['unit']
+        s['minimum'][name] = number(p['minimum'], 0, 10000000)
+        return
+    recipe = p['recipe']
+    if not isinstance(recipe, dict) or not recipe or not recipe.keys() <= s['stock'].keys():
+        raise ValueError('Η συνταγή χρειάζεται γνωστά υλικά.')
+    for qty in recipe.values():
+        number(qty, 1, 1000000)
+    if type(p['active']) is not bool:
+        raise ValueError('Έλεγξε τη διαθεσιμότητα.')
+    s['catalog'][name] = dict(price=number(p['price'], 1, 1000000), recipe=recipe,
+                              active=p['active'], category=label(p['category']), station=label(p['station']))
+
+
+def report(s, cost):
+    s['menu'] = {}
+    for name, dish in s['catalog'].items():
+        recipe = dish['recipe']
+        available = min(s['stock'][k][0] // q for k, q in recipe.items())
+        parts = [cost(s['stock'][k], q) for k, q in recipe.items()]
+        estimate = None if None in parts else sum(parts)
+        price = dish['price']
+        s['menu'][name] = dict(**dish, cost=estimate, available=available,
+                               suggested=None if estimate is None else ceil(100 * estimate / s['shop']['target']),
+                               percent=None if estimate is None else round(100 * estimate / price, 1))
+    s['waste'] = -sum(m['value'] for m in s['moves'] if m['reason'].startswith('Φύρα'))
+    closed = [o for o in s['orders'] if o['status'] == 'closed']
+    s['sales'] = sum(o['total'] for o in closed)
+    s['used'] = sum(o['cost'] for o in closed)
+    s['bills'] = {}
+    for o in s['orders']:
+        if o['status'] != 'closed':
+            bill = s['bills'].setdefault(o['table'], dict(total=0, ready=True))
+            bill['total'] += o['total']
+            bill['ready'] &= o['status'] == 'ready'
+    del s['catalog']
