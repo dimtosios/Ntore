@@ -34,18 +34,7 @@ def handle(db,root,s,p,actor,move):
     elif action=='remove_rule':
         s['pricing'].pop(number(p['index'],0,len(s['pricing'])-1))
     elif action=='recall':
-        traceability.recall(s,p['uid'],p['reason'],actor)
-        for _ in range(len(root['sites'])+1):
-            changed=False
-            for site in root['sites'].values():
-                for uid,lot in site['registry'].items():
-                    if lot.get('origin') and not lot['blocked']:
-                        source,key=lot['origin']
-                        if root['sites'][source]['registry'][key]['blocked']:
-                            traceability.recall(site,uid,p['reason'],actor)
-                            changed=True
-            if not changed:
-                break
+        traceability.recall(root['sites'],s,p['uid'],p['reason'],actor)
     elif action in ('cancel_item','pay_item','split_move'):
         checks.split(s,p,actor,move)
     elif action=='reverse':

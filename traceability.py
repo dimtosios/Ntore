@@ -31,16 +31,31 @@ def usable(s,x):
         x['expiry'] >= date.today().isoformat() if x['expiry'] else x['name'] not in s['perishable'])
 
 
-def recall(s,uid,reason,actor):
-    reason = label(reason)
-    affected = {uid}
-    if s['registry'][uid]['blocked']:
+def recall(sites,site,uid,reason,actor):
+    """Traverse each dependent lot once, including repeat journeys and production."""
+    from collections import defaultdict
+    reason=label(reason)
+    if site['registry'][uid]['blocked']:
         raise ValueError('Ήδη δεσμευμένη παρτίδα.')
-    # New production can only consume earlier lots. Registry follows creation order.
-    for key,entry in s['registry'].items():
-        if key in affected or any(x['uid'] in affected for x in entry['inputs']):
-            affected.add(key)
+    children=defaultdict(list)
+    for key,s in sites.items():
+        for code,r in s['registry'].items():
+            if r.get('origin'):
+                children[tuple(r['origin'])].append((key,code))
+            for part in r['inputs']:
+                children[(key,part['uid'])].append((key,code))
+    pending=[(next(k for k,v in sites.items() if v is site),uid)]
+    visited=set()
+    while pending:
+        node=pending.pop()
+        if node in visited:
+            continue
+        visited.add(node)
+        key,code=node
+        entry=sites[key]['registry'][code]
+        if not entry['blocked']:
             entry.update(blocked=True,reason=reason,actor=actor)
+        pending.extend(children[node])
 
 
 def trace(s):

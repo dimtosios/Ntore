@@ -411,3 +411,23 @@ class Audit(unittest.TestCase):
         self.act('send',customer='VIP',**self.send)
         s=self.act('send',table=2,items=self.send['items'])
         self.assertEqual([o['total'] for o in s['orders']],[800,800,750,850])
+
+    def test_long_chain_recall(self):
+        self.act('branch',title='Νότια',company='Ντορέ')
+        first=self.act('receive',name='Λεμόνι',qty=90,value=100,lot='NEW',expiry='2098-01-01')['lots'][-1]['uid']
+        for target in ['2','1']*5:
+            self.act('ship',name='Λεμόνι',qty=90,dest=target)
+            s=self.act('switch',dest=target)
+            self.assertEqual(s['lots'][-1]['lot'],'NEW')
+        last=s['lots'][-1]['uid']
+        self.act('formula',name='Ψωμί',ingredients={'Λεμόνι':10},yieldQty=50)
+        produced=self.act('produce',name='Ψωμί',qty=50,expiry='2099-01-01',lot='X')['production'][-1]['uid']
+        s=self.act('recall',uid=first,reason='test')
+        for uid in (last,produced):
+            self.assertTrue(s['registry'][uid]['blocked'])
+        self.act('open_shift',opening=0)
+        s=self.act('send',table=1,items={'Λεμονάδα':1,'Ντάκος':1})
+        for row in s['orders'][-1]['usage']:
+            for m in row:
+                for part in m['parts']:
+                    self.assertFalse(s['registry'][part['uid']]['blocked'])
