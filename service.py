@@ -55,6 +55,8 @@ def service(state, p, actor, move, cost):
             raise ValueError('Επίλεξε άλλο, ελεύθερο τραπέζι.')
         if orders[0].get('guests',1) > state['floor'][str(target)]['seats']:
             raise ValueError('Δεν επαρκούν οι θέσεις στο τραπέζι προορισμού.')
+        import menu_rules
+        menu_rules.guard(state,target)
         for order in orders:
             order['table'] = target
     elif action == 'cancel':
@@ -66,10 +68,12 @@ def service(state, p, actor, move, cost):
             if order.get('started') or set(order['stations']) != set(order['pending']):
                 raise ValueError('Για έτοιμα είδη χρειάζεται καταχώριση φύρας.')
             original = [m for m in state['moves'] if m['reason'] == f"Δελτίο #{order['id']}"]
+            if order.get('usage'):
+                original=[dict(m,qty=-m['qty'],value=-m['value']) for row in order['usage'] for m in row]
             if not original or sum(-m['value'] for m in original) != order['cost']:
                 raise ValueError('Δεν συμφωνεί η αρχική ανάλωση.')
             for m in original:
-                move(state, m['name'], -m['qty'], f"Ακύρωση #{order['id']} • {reason}", -m['value'], restore=m.get('parts'))
+                move(state, m['name'], -m['qty'], f"Ακύρωση #{order['id']} • {reason}", -m['value'], restore=m.get('parts'),location=m.get('location','Κουζίνα'))
         elif p['mode'] == 'waste':
             if order.get('held'):
                 raise ValueError('Το δελτίο είναι σε αναμονή. Επίλεξε επιστροφή υλικών.')
@@ -83,15 +87,35 @@ def service(state, p, actor, move, cost):
         stock = state['stock'][name]
         if location!='Κουζίνα':
             stock = state['stores'][location].get(name,[0,0])
-        delta = number(p['quantity'], 0, 10000000) - stock[0]
+        uid = p.get('uid') or None
+        actual = stock[0]
+        if uid:
+            actual = sum(x['qty'] for x in state['lots'] if x['uid']==uid and x['name']==name and x['location']==location)
+            if not actual:
+                raise ValueError('Έλεγξε παρτίδα και χώρο.')
+        delta = number(p['quantity'], 0, 10000000) - actual
         if delta:
             value = cost(stock, delta) if delta > 0 else None
             if delta > 0 and value is None:
                 value = number(p['value'], 1, 100000000)
-            move(state, name, delta, 'Απογραφή • '+label(p['reason']), value, location=location)
+            if delta>0 and uid:
+                raise ValueError('Καταχώρισε πλεόνασμα με νέα τεκμηριωμένη παρτίδα.')
+            lot = expiry = ''
+            if delta>0:
+                from datetime import date
+                lot = label(p.get('lot',''))
+                expiry = date.fromisoformat(p.get('expiry','')).isoformat()
+                if expiry < date.today().isoformat():
+                    raise ValueError('Ληγμένη παρτίδα.')
+            move(state,name,delta,'Απογραφή • '+label(p['reason']),value,location=location,uid=uid,lot=lot,expiry=expiry)
     elif action == 'settle':
-        table = number(p['table'], 1, state['shop']['tables'])
+        table = number(p['table'],1,100000000)
         orders = active_orders(state, table)
+        for o in orders:
+            if o.get('channel')=='delivery' and o['dispatch']['stage']!='sent':
+                raise ValueError('Προηγείται ανάθεση και αποστολή.')
+            if o.get('dispatch'):
+                o['dispatch']['stage']='delivered'
         if not orders or any(o['pending'] for o in orders):
             raise ValueError('Το τραπέζι δεν είναι έτοιμο για κλείσιμο.')
         total = sum(o['total'] for o in orders)

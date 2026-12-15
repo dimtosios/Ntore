@@ -5,6 +5,7 @@ from http.cookies import SimpleCookie
 import access
 import service
 import operations
+import workflow, checks, menu_rules, outlets
 from settings import configure, migrate, report, number
 import sqlite3
 from pathlib import Path
@@ -50,7 +51,7 @@ def cost(stock, qty):
 
 
 def move(state, name, delta, reason, value=None, *, location=operations.MAIN,
-         source=None, lot='', expiry='', restore=None, expired_ok=False):
+         source=None, lot='', expiry='', restore=None, expired_ok=False, uid=None, inputs=None):
     stock = state['stock'][name]
     if location != operations.MAIN:
         stock = state['stores'][location].setdefault(name,[0,0])
@@ -65,7 +66,7 @@ def move(state, name, delta, reason, value=None, *, location=operations.MAIN,
         parts = []
     else:
         parts = operations.adjust_lots(state,name,delta,location,source,lot,expiry,
-                                       expired_ok or reason.startswith(('Φύρα','Απογραφή')))
+                                       expired_ok or reason.startswith(('Φύρα','Απογραφή')),uid,inputs or [])
     stock[0] += delta
     stock[1] += value
     state['moves'].append(dict(parts=parts, location=location, name=name, qty=delta, value=value, reason=reason,
@@ -81,29 +82,36 @@ def change(s, p):
     if action in ('waste', 'receive'):
         qty = positive(p['qty'])
         if action == 'receive':
-            move(s, p['name'], qty, 'Παραλαβή', positive(p['value']), location=p.get('warehouse',operations.MAIN))
+            expiry = operations.day(p['expiry']) if p.get('expiry') else ''
+            lot = operations.label(p['lot']) if p.get('lot') else ''
+            move(s,p['name'],qty,'Παραλαβή',positive(p['value']),location=p.get('warehouse',operations.MAIN),lot=lot,expiry=expiry)
         else:
             reason = p['reason'].strip()
             if not reason or len(reason) > 120:
                 raise ValueError('Χρειάζεται αιτία φύρας.')
-            move(s, p['name'], -qty, 'Φύρα • ' + reason, location=p.get('warehouse',operations.MAIN))
+            move(s, p['name'], -qty, 'Φύρα • ' + reason, uid=p.get('uid') or None, location=p.get('warehouse',operations.MAIN))
         return
     if action == 'send':
-        table = positive(p['table'])
-        if table > s['shop']['tables'] or not isinstance(p['items'], dict) or not p['items']:
+        dispatch=workflow.dispatch(s,p)
+        channel=p.get('channel','hall')
+        table=100000+len(s['orders'])+1 if dispatch else positive(p['table'])
+        if (not dispatch and table > s['shop']['tables']) or not isinstance(p['items'], dict) or not p['items']:
             raise ValueError('Έλεγξε το τραπέζι και την παραγγελία.')
-        seat = s['floor'][str(table)]
+        seat = dict(seats=1,area=channel) if dispatch else s['floor'][str(table)]
         existing = service.active_orders(s, table)
         guests = existing[0].get('guests', 1) if existing else number(p.get('guests', 1), 1, seat['seats'])
         reservation = operations.seated(s,table)
         if reservation:
             guests = reservation['guests']
-        order = dict(guests=guests, prep=[], started={}, finished={}, held=p.get('hold') is True,
+        if not existing and not reservation and not dispatch:
+            menu_rules.guard(s,table)
+        entries=menu_rules.select(s,p['items'],seat['area'],channel,p.get('customer',''),menu_rules.local())
+        order = dict(usage=[],meta=[],channel=channel,priority={'delivery':2,'pickup':1,'hall':0}[channel],guests=guests, prep=[], started={}, finished={}, held=p.get('hold') is True,
                      id=len(s['orders']) + 1, table=table, lines=[], total=0,
                      cost=0, status='queue', pending=[], stations=[],
                      created=datetime.now(timezone.utc).isoformat(), note=str(p.get('note', ''))[:150])
         for dish, count in p['items'].items():
-            entry = s['catalog'][dish]
+            entry=entries[dish]
             if not entry['active']:
                 raise ValueError('Το είδος είναι σε παύση.')
             price, recipe = entry['price'], entry['recipe']
@@ -112,11 +120,32 @@ def change(s, p):
             order['prep'].append(entry.get('prep', s['shop']['minutes']))
             if station not in order['pending']:
                 order['pending'].append(station)
-            total = price * positive(count)
+            total=entry['total']
+            info=p.get('meta',{}).get(dish,{})
+            order['meta'].append(dict(seat=number(info.get('seat',0),0,guests),instruction=str(info.get('instruction',''))[:100],
+                                      vat=entry.get('vat',0),weight=entry.get('weight',False),rule=entry.get('rule','base')))
             order['total'] += total
             order['lines'].append([dish, count, total])
+            uses=[]
+            location=entry.get('location',operations.MAIN)
             for name, qty in recipe.items():
-                order['cost'] -= move(s, name, -qty * count, f"Δελτίο #{order['id']}")
+                amount=qty*count
+                if entry.get('weight'):
+                    if amount%1000:
+                        raise ValueError('Η ποσότητα δεν αντιστοιχεί σε ακέραιες μονάδες υλικού.')
+                    amount//=1000
+                value=-move(s,name,-amount,f"Δελτίο #{order['id']}",location=location)
+                uses.append(dict(name=name,qty=amount,value=value,location=location,parts=s['moves'][-1]['parts']))
+                order['cost']+=value
+            order['usage'].append(uses)
+        if dispatch:
+            order['dispatch']=dispatch
+        if p.get('due'):
+            order['due']=datetime.strptime(p['due'],'%Y-%m-%dT%H:%M').isoformat(timespec='minutes')
+        if 'expected' in p and order['total']!=p['expected']:
+            raise ValueError('Η τιμή άλλαξε. Έλεγξε το σύνολο.')
+        if existing and existing[-1].get('scope')=='visit':
+            checks.price(order,existing[-1]['rate'],existing[-1]['discountReason'],'visit')
         s['orders'].append(order)
         return
     order = s['orders'][positive(p['id']) - 1]
@@ -165,9 +194,14 @@ def transact(p=None, *, token=None):
         row = db.execute('select data from current_state where id=1').fetchone()
         if not row:
             row = db.execute('select data from snapshots order by revision desc limit 1').fetchone()
-        s = json.loads(row[0])
-        migrate(s, MENU)
-        operations.initialize(s)
+        root = json.loads(row[0])
+        if 'sites' not in root:
+            root=dict(sites={'1':root},rights={},revision=root['revision'])
+        keysite,allowed=outlets.select(db,root,actor,role,token,p)
+        s=root['sites'][keysite]
+        s['revision']=root['revision']
+        migrate(s,MENU)
+        workflow.init(s)
         s.setdefault('shifts', [])
         s.setdefault('floor', {str(n):dict(area='Σάλα', seats=4) for n in range(1, s['shop']['tables']+1)})
         if p is not None:
@@ -193,10 +227,13 @@ def transact(p=None, *, token=None):
                     raise ValueError('Αλλαγές από άλλη συσκευή. Έλεγξε και επανάλαβε.')
                 if token is not None and action in ('send','settle') and not service.shift(s):
                     raise ValueError('Άνοιξε πρώτα βάρδια στο ταμείο.')
+                before=workflow.values(s,p)
                 if action == 'staff':
                     if p['role'] == 'owner':
                         raise ValueError('Μη διαθέσιμος ρόλος.')
                     access.staff(db, p['login'], p['role'], p.get('password'), p['enabled'])
+                elif workflow.handle(db,root,s,p,actor,move):
+                    pass
                 elif not operations.handle(s,p,actor,move) and not service.service(s, p, actor, move, cost):
                     change(s, p)
                     if action == 'send':
@@ -213,15 +250,22 @@ def transact(p=None, *, token=None):
                             b['table'] = p['target']
                     elif b:
                         b['status'] = 'completed'
+                if before is not None:
+                    s['audit'].append(dict(time=service.now(),actor=actor,action=action,before=before,
+                        after=workflow.values(s,p),ref=p.get('ref',p.get('id',p.get('table'))),reason=p.get('reason',p.get('kind',''))))
                 operations.check_tables(s)
                 s['revision'] += 1
                 detail = {k:p[k] for k in ('login','role','enabled','table','target','id','reason','name',
                                             'area','first','last','seats','guests','hold','mode','station','cash','quantity','qty','value') if k in p}
+                root['revision']=s['revision']
+                detail.update(site=keysite,device=str(p.get('device',''))[:40])
                 db.execute('insert into events values (?,?,?,?,?,?,?)',
                            (s['revision'], key, fingerprint, actor, action, service.now(),
                             json.dumps(detail, ensure_ascii=False)))
-                db.execute('insert or replace into current_state values (1,?)', (json.dumps(s),))
+                db.execute('insert or replace into current_state values (1,?)', (json.dumps(root),))
         s['shiftOpen'] = bool(service.shift(s))
+        outlets.project(root,keysite,allowed,role,s)
+        workflow.report(s)
         report(s, cost)
         if token is not None:
             access.project(db, s, actor, role)
@@ -254,7 +298,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(json.dumps(transact(token=self.token())).encode())
             except PermissionError:
                 self.reply(b'{}', status=401)
-        elif self.path in ('/', '/app.js', '/operations.js', '/style.css', '/manifest.webmanifest','/icon.svg','/sw.js'):
+        elif self.path in ('/', '/app.js', '/operations.js','/suite.js','/reports.js', '/style.css', '/manifest.webmanifest','/icon.svg','/sw.js'):
             name = self.path[1:] or 'index.html'
             mime = {'js':'application/javascript', 'css':'text/css', 'html':'text/html',
                     'webmanifest':'application/manifest+json','svg':'image/svg+xml'}

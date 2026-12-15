@@ -63,6 +63,11 @@ def configure(s, p):
             raise ValueError('Η μονάδα υπάρχοντος υλικού παραμένει σταθερή.')
         s['stock'].setdefault(name, [0, 0])
         s['units'][name] = p['unit']
+        if 'perishable' in p:
+            if p['perishable'] and name not in s['perishable']:
+                s['perishable'].append(name)
+            elif not p['perishable'] and name in s['perishable']:
+                s['perishable'].remove(name)
         s['minimum'][name] = number(p['minimum'], 0, 10000000)
         return
     recipe = p['recipe']
@@ -72,7 +77,7 @@ def configure(s, p):
         number(qty, 1, 1000000)
     if type(p['active']) is not bool:
         raise ValueError('Έλεγξε τη διαθεσιμότητα.')
-    s['catalog'][name] = dict(price=number(p['price'], 1, 1000000), recipe=recipe,
+    s['catalog'].setdefault(name,{}).update(price=number(p['price'], 1, 1000000), recipe=recipe,
                               prep=number(p.get('prep', s['shop']['minutes']), 1, 240),
                               active=p['active'], category=label(p['category']), station=label(p['station']))
 
@@ -84,22 +89,24 @@ def shares(total, guests):
 
 def report(s, cost):
     from operations import availability
-    usable = availability(s)
+    usable = {k:availability(s,k) for k in ['Κουζίνα',*s['stores']]}
     s['seated'] = {b['table']:b['guests'] for b in s['bookings'] if b['status']=='seated'}
     s['menu'] = {}
     for name, dish in s['catalog'].items():
         recipe = dish['recipe']
-        available = min(usable[k] // q for k, q in recipe.items())
-        parts = [cost(s['stock'][k], q) for k, q in recipe.items()]
+        loc=dish.get('location','Κουζίνα')
+        store=s['stock'] if loc=='Κουζίνα' else s['stores'][loc]
+        available=min(usable[loc][k]*(1000 if dish.get('weight') else 1)//q for k,q in recipe.items())
+        parts = [cost(store.get(k,[0,0]),q) for k, q in recipe.items()]
         estimate = None if None in parts else sum(parts)
         price = dish['price']
         s['menu'][name] = dict(**dish, cost=estimate, available=available,
                                suggested=None if estimate is None else ceil(100 * estimate / s['shop']['target']),
                                percent=None if estimate is None else round(100 * estimate / price, 1))
     s['waste'] = -sum(m['value'] for m in s['moves'] if m['reason'].startswith('Φύρα'))
-    s['waste'] += sum(o.get('discarded', 0) for o in s['orders'])
+    s['waste'] += s.get('lineWaste',0)+sum(o.get('discarded', 0) for o in s['orders'])
     closed = [o for o in s['orders'] if o['status'] == 'closed']
-    s['sales'] = sum(o['total'] for o in closed)
+    s['sales'] = sum(o['total'] for o in closed if not o.get('reversal'))
     s['used'] = sum(o['cost'] for o in closed)
     s['bills'] = {}
     for o in s['orders']:

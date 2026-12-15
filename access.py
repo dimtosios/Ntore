@@ -6,17 +6,19 @@ import sqlite3
 import time
 
 ROLES = {
-    'owner': ('Ιδιοκτήτης', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-              'zone fire start send ready settle receive waste shop ingredient dish open_shift close_shift move cancel count staff vendor purchase book booking transfer formula produce discount'),
-    'floor': ('Σέρβις', [0], 'send move fire'),
-    'kitchen': ('Παρασκευή', [1], 'ready start'),
-    'cash': ('Ταμείο', [2, 6, 9], 'book booking settle open_shift close_shift move'),
-    'stock': ('Αποθήκη', [3, 4, 8, 10], 'vendor purchase transfer formula produce receive waste count'),
+    'owner': ('Ιδιοκτήτης', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
+              'zone fire start send ready settle receive waste shop ingredient dish open_shift close_shift move cancel count staff vendor purchase book booking transfer formula produce discount assign wait call priority courier depart cancel_item pay_item split_move reverse drawer price_rule remove_rule recall switch grant branch bulk ship'),
+    'supervisor': ('Επόπτης',[14],'switch'),
+    'floor': ('Σέρβις', [0], 'send move fire switch'),
+    'kitchen': ('Παρασκευή', [1], 'ready start switch'),
+    'cash': ('Ταμείο', [2, 6, 9, 11], 'switch wait call drawer pay_item courier depart send book booking settle open_shift close_shift move'),
+    'stock': ('Αποθήκη', [3, 4, 8, 10], 'vendor purchase transfer formula produce receive waste count switch'),
 }
 
 
 def init(db):
     db.executescript("""
+        create table if not exists selections(token text primary key,site text);
         create table if not exists staff (
           login text primary key, role text not null, salt blob, digest blob, enabled integer);
         create table if not exists sessions (
@@ -99,12 +101,23 @@ def project(db, s, actor, role):
         s['team'] = db.execute('select login,role,enabled from staff order by login').fetchall()
         s['events'] = db.execute('select created,actor,action,detail from events order by revision desc limit 60').fetchall()
         return
+    if role=='supervisor':
+        for k in list(s):
+            if k not in ('me','site','network','locations','shop','revision','shiftOpen'):
+                del s[k]
+        return
+    for k in ('audit','corrections','lineWaste','pricing'):
+        s.pop(k,None)
     if role != 'cash':
         s.pop('bookings')
+        s.pop('queue')
+    if role!='floor':
+        s.pop('reserved')
+        s.pop('assignments')
     if role not in ('cash','floor'):
         s.pop('seated')
     if role != 'stock':
-        for k in ('documents','suppliers','stores','lots','production','formulas'):
+        for k in ('registry','perishable','documents','suppliers','stores','lots','production','formulas'):
             s.pop(k)
         for k in ('stock','moves','minimum','units','sales','used','waste'):
             s.pop(k, None)
@@ -122,6 +135,10 @@ def project(db, s, actor, role):
         s['orders'] = [o for o in s['orders'] if o['status'] in ('queue','ready')]
     for order in s['orders']:
         order.pop('cost', None)
+        order.pop('usage',None)
+        if role!='cash':
+            order.pop('dispatch',None)
+            order.pop('customer',None)
         if role == 'kitchen':
             order.pop('total', None)
             order.pop('discount', None)

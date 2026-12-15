@@ -1,5 +1,6 @@
 """Non-fiscal restaurant records, in integer base units and euro cents."""
 from datetime import date, datetime, timedelta
+import traceability
 from settings import label, number
 from service import active_orders, now
 
@@ -15,6 +16,7 @@ def initialize(s):
     if 'lots' not in s:
         s['lots'] = [dict(name=k, qty=v[0], location=MAIN, lot='', expiry='', source=0)
                      for k, v in s['stock'].items() if v[0]]
+    traceability.init(s)
 
 
 def by_id(items, key):
@@ -25,10 +27,9 @@ def day(value):
     return date.fromisoformat(value).isoformat()
 
 
-def adjust_lots(s, name, delta, location, source, lot, expiry, expired_ok):
+def adjust_lots(s, name, delta, location, source, lot, expiry, expired_ok, uid, inputs):
     if delta > 0:
-        entries = [dict(name=name, qty=delta, location=location, source=source or 0, lot=lot, expiry=expiry)]
-        s['lots'].extend(entries)
+        traceability.inbound(s,name,delta,location,source,lot,expiry,inputs)
         return []
     remaining = -delta
     used = []
@@ -38,7 +39,9 @@ def adjust_lots(s, name, delta, location, source, lot, expiry, expired_ok):
             continue
         if source is not None and entry['source'] != source:
             continue
-        if not expired_ok and entry['expiry'] and entry['expiry'] < today:
+        if uid is not None and entry['uid']!=uid:
+            continue
+        if not expired_ok and not traceability.usable(s,entry):
             continue
         take = min(remaining, entry['qty'])
         entry['qty'] -= take
@@ -52,11 +55,11 @@ def adjust_lots(s, name, delta, location, source, lot, expiry, expired_ok):
     return used
 
 
-def availability(s):
+def availability(s,location=MAIN):
     usable = {k:0 for k in s['stock']}
     today = date.today().isoformat()
     for lot in s['lots']:
-        if lot['location'] == MAIN and (not lot['expiry'] or lot['expiry'] >= today):
+        if lot['location'] == location and traceability.usable(s,lot):
             usable[lot['name']] += lot['qty']
     return usable
 
@@ -124,7 +127,9 @@ def purchase(s, p, actor, move):
                 line.update(expiry=expiry,lot=lot)
                 move(s,name,qty,'Τιμολόγιο '+ref,net,source=doc['id'],lot=lot,expiry=expiry)
             if kind=='RETURN':
-                move(s,name,-qty,'Επιστροφή '+ref,source=parent['id'],expired_ok=True)
+                outgoing = -move(s,name,-qty,'Επιστροφή '+ref,source=parent['id'],expired_ok=True)
+                line.update(stockValue=outgoing, variance=net-outgoing)
+                doc['variance'] = doc.get('variance',0)+net-outgoing
             doc['lines'].append(line)
             doc['net'] += net
             doc['vat'] += vat
@@ -206,19 +211,14 @@ def handle(s,p,actor,move):
         expiry = day(p['expiry'])
         if expiry < date.today().isoformat():
             raise ValueError('Μη έγκυρη λήξη.')
-        value = sum(-move(s,k,-q,'Παραγωγή '+lot) for k,q in formula['ingredients'].items())
-        move(s,name,qty,'Παραγωγή '+lot,value,lot=lot,expiry=expiry)
-        s['production'].append(dict(name=name,lot=lot,qty=qty,value=value,formula=formula,time=now()))
-    elif action=='discount':
-        orders = active_orders(s,number(p['table'],1,s['shop']['tables']))
-        if not orders:
-            raise ValueError('Κενό τραπέζι.')
-        rate = number(p['rate'],0,100)
-        reason = label(p['reason'])
-        for o in orders:
-            gross = sum(line[2] for line in o['lines'])
-            o.update(discount=(gross*rate+50)//100,discountReason=reason)
-            o['total'] = gross-o['discount']
+        if any(x['name']==name and x['lot'].casefold()==lot.casefold() for x in s['production']):
+            raise ValueError('Υπάρχει ήδη αυτή η παρτίδα παραγωγής.')
+        value,inputs = 0,[]
+        for k,q in formula['ingredients'].items():
+            value -= move(s,k,-q,'Παραγωγή '+lot)
+            inputs.extend(dict(uid=x['uid'],qty=x['qty']) for x in s['moves'][-1]['parts'])
+        move(s,name,qty,'Παραγωγή '+lot,value,lot=lot,expiry=expiry,inputs=inputs)
+        s['production'].append(dict(uid=s['lots'][-1]['uid'],name=name,lot=lot,qty=qty,value=value,formula=formula,time=now()))
     else:
         return False
     return True

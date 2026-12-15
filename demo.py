@@ -90,7 +90,7 @@ def seed(password):
     submit('manager','dish',name='Μπρουσκέτα',station='Κρύα κουζίνα',category='Ορεκτικά',
            prep=4,price=600,recipe={'Ψωμί':90,sauce:70,'Φέτα':30},active=True)
     for table,guests,hour,name in [(5,2,'19:30','Άννα'),(22,4,'20:00','Μάνος'),(5,2,'21:30','Νίκη')]:
-        submit('tameio','book',table=table,guests=guests,start=after(0)+'T'+hour,minutes=105,name=name)
+        submit('tameio','book',table=table,guests=guests,start=after(1)+'T'+hour,minutes=105,name=name)
     return tokens
 
 

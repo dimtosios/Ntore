@@ -25,8 +25,8 @@ function submitOperation(form,action){
 }
 function discountForm(num){
   if(!state.me.actions.includes('discount'))return '';
-  return '<details><summary>Έκπτωση ή κέρασμα</summary><small>Για τα τρέχοντα δελτία. 100% για κέρασμα, 0% για αναίρεση.</small>'+
-    opForm('discount',field('','table',num,'hidden')+amountField('Ποσοστό %','rate',10,'min="0" max="100"')+requiredText('Αιτία','reason'),'Εφαρμογή')+'</details>';
+  return '<details><summary>Έκπτωση ή κέρασμα</summary><small>Επίλεξε πεδίο εφαρμογής. 100% για κέρασμα, 0% για αναίρεση.</small>'+
+    opForm('discount',field('','table',num,'hidden')+choice('Ισχύς','scope',[['current','Τρέχοντα δελτία'],['visit','Όλη η επίσκεψη']])+amountField('Ποσοστό %','rate',10,'min="0" max="100"')+requiredText('Αιτία','reason'),'Εφαρμογή')+'</details>';
 }
 function documentView(d){
   const vendor=state.suppliers[d.supplier-1];
@@ -36,7 +36,7 @@ function documentView(d){
       (l.lot?'<br><small>'+esc(l.lot)+' · '+(l.expiry||'χωρίς λήξη')+'</small>':'')+
       (d.kind==='PO'?'<br>Υπόλοιπο '+(l.qty-(l.applied||0))+' '+unit(l.name):''),money(l.net)+' + '+l.rate+'%'))+
     (d.reason?esc(d.reason):row('Καθαρή αξία / ΦΠΑ',money(d.net)+' / '+money(d.vat)))+
-    row('Σύνολο',money(d.total))+(d.credited?row('Πιστώθηκε',money(d.credited)):'');
+    row('Σύνολο',money(d.total))+(d.kind==='RETURN'?row('Αξία εξαγωγής / διαφορά τιμής',money(d.net-d.variance)+' / '+money(d.variance)):'')+(d.credited?row('Πιστώθηκε',money(d.credited)):'');
 }
 function printDocument(id){
   document.querySelector('#paper').innerHTML='<h2>ΜΗ ΦΟΡΟΛΟΓΙΚΟ · '+esc(state.shop.title)+'</h2>'+documentView(state.documents[id-1]);
@@ -69,7 +69,7 @@ function submitPurchase(f){
 }
 function purchases(){
   const vendors=state.suppliers;
-  return '<h1>Αγορές</h1><div class="ops"><article><h2>Προμηθευτές</h2>'+
+  return '<h1>Αγορές</h1><div class="ops">'+purchaseComparison()+'<article><h2>Προμηθευτές</h2>'+
     join(vendors,v=>row(esc(v.name)+'<br><small>'+esc(v.code)+'</small>',money(v.balance)))+
     row('Συνολικό υπόλοιπο',money(vendors.reduce((n,v)=>n+v.balance,0)))+
     '<details><summary>Νέος προμηθευτής</summary>'+opForm('vendor',requiredText('Επωνυμία','name')+requiredText('Κωδικός','code'),'Προσθήκη')+'</details></article>'+
@@ -94,7 +94,7 @@ function reservations(){
        b.status==='seated'?((state.me.pages.includes(0)?button('Τραπέζι '+b.table,'go(0,'+b.table+')'):'')+(!state.bills[b.table]?change('Αποδέσμευση','cancelled'):'')):'')+'</div></section>';
   }
   return '<h1>Κρατήσεις</h1><div class="ops"><article><h2>Πρόγραμμα · '+pending.length+'</h2>'+
-    join(pending,card)+'<details><summary>Ιστορικό</summary>'+join(list.filter(b=>!pending.includes(b)),card)+'</details></article>'+
+    join(pending,card)+'<details><summary>Ιστορικό</summary>'+join(list.filter(b=>!pending.includes(b)),card)+'</details></article>'+reception()+
     '<article><h2>Νέα κράτηση</h2><details><summary>Στοιχεία παρέας</summary>'+
     opForm('book',requiredText('Όνομα','name')+field('Άφιξη','start',localDay()+'T20:00','datetime-local','required')+
       choice('Τραπέζι','table',Object.entries(state.floor).map(([n,t])=>[n,n+' · '+t.area+' · '+t.seats+' θέσεις']))+
@@ -120,9 +120,9 @@ function production(){
     join(formulas,k=>row(esc(k)+'<br><small>'+join(Object.entries(state.formulas[k].ingredients),([i,q])=>esc(i)+' '+q+' '+unit(i)+' · ')+'</small>',state.formulas[k].yieldQty+' '+unit(k)))+
     '<details><summary>Ορισμός ή αντικατάσταση συνταγής</summary>'+opForm('formula',material('Προϊόν','name')+amountField('Αναμενόμενη απόδοση','yieldQty')+
      join(Object.keys(state.stock),k=>field(k+' · '+unit(k),'ingredient','','number',`min="0" data-ingredient="${esc(k)}"`)),'Αποθήκευση συνταγής')+'</details></article>'+
-    '<article><h2>Παρτίδες παραγωγής</h2>'+(formulas.length?'<details><summary>Νέα παραγωγή</summary>'+
+    traceView()+'<article><h2>Παρτίδες παραγωγής</h2>'+(formulas.length?'<details><summary>Νέα παραγωγή</summary>'+
       opForm('produce',material('Προϊόν','name',formulas)+requiredText('Παρτίδα','lot')+amountField('Πραγματική απόδοση','qty')+field('Λήξη','expiry','','date','required'),'Παραγωγή παρτίδας')+'</details>':'')+
-    join([...state.production].reverse(),x=>row(esc(x.name)+' · '+esc(x.lot)+'<br><small>'+x.qty+' / '+x.formula.yieldQty+' '+unit(x.name)+'</small>',money(x.value)))+'</article></div>';
+    join([...state.production].reverse(),x=>row(esc(x.name)+' · '+esc(x.lot)+'<br><small>'+x.qty+' / '+x.formula.yieldQty+' '+unit(x.name)+' · Δ '+(x.qty-x.formula.yieldQty)+'</small>',money(x.value)))+'</article></div>';
 }
 function warehousePicker(){
   return choice('Αποθηκευτικός χώρος','warehouse',['Κουζίνα',...Object.keys(state.stores)].map(x=>[x,x]));
