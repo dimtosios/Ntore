@@ -55,6 +55,11 @@ def manage(db,root,s,p,actor,move):
             dish=dest['catalog'][p['dish']]
             if not dish.get('local'):
                 dish.update(price=number(p['price'],1,1000000),active=p['active'] is True)
+    elif action=='reward':
+        zone=label(p['zone'])
+        for site in sites.values():
+            if p['dish'] in site['catalog']:
+                site['pricing'].append(dict(rule='zone',key=zone,dish=p['dish'],price=number(p['price'],1,1000000)))
     elif action=='ship':
         target=sites[p['dest']]
         name=p['name']
@@ -68,7 +73,7 @@ def manage(db,root,s,p,actor,move):
             v=(value*part['qty']+remaining//2)//remaining
             move(target,name,part['qty'],ref,v,lot=part['lot'],expiry=part['expiry'])
             remote=target['registry'][target['lots'][-1]['uid']]
-            remote.update(origin=[p.get('site','1'),part['uid']])
+            remote.update(origin=[next(k for k,v in sites.items() if v is s),part['uid']])
             remaining-=part['qty']
             value-=v
     else:

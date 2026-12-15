@@ -7,7 +7,7 @@ import time
 
 ROLES = {
     'owner': ('Ιδιοκτήτης', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
-              'zone fire start send ready settle receive waste shop ingredient dish open_shift close_shift move cancel count staff vendor purchase book booking transfer formula produce discount assign wait call priority courier depart cancel_item pay_item split_move reverse drawer price_rule remove_rule recall switch grant branch bulk ship'),
+              'zone fire start send ready settle receive waste shop ingredient dish open_shift close_shift move cancel count staff vendor purchase book booking transfer formula produce discount assign wait call priority courier depart cancel_item pay_item split_move reverse drawer price_rule remove_rule recall switch grant branch bulk ship reward'),
     'supervisor': ('Επόπτης',[14],'switch'),
     'floor': ('Σέρβις', [0], 'send move fire switch'),
     'kitchen': ('Παρασκευή', [1], 'ready start switch'),
@@ -119,7 +119,7 @@ def project(db, s, actor, role):
     if role != 'stock':
         for k in ('registry','perishable','documents','suppliers','stores','lots','production','formulas'):
             s.pop(k)
-        for k in ('stock','moves','minimum','units','sales','used','waste'):
+        for k in ('stock','moves','minimum','units','sales','netSales','used','waste'):
             s.pop(k, None)
         for dish in s['menu'].values():
             for k in ('recipe','cost','percent','suggested'):

@@ -124,3 +124,29 @@ def reverse(s,p,actor):
     for ticket in s['orders']:
         if ticket.get('group')==o['id']:
             ticket['reversal']=dict(actor=actor,time=now(),reason=label(p['reason']))
+
+
+def sales_breakdown(orders):
+    """Allocate discounts to lines, then round net cumulatively per receipt and rate."""
+    groups={}
+    total_net=0
+    for o in orders:
+        if o['status']!='closed':
+            continue
+        rates=groups.setdefault(o.get('group',o['id']),{})
+        gross=sum(x[2] for x in o['lines'])
+        rest=o['total']
+        o['breakdown']=[]
+        for i,(_,_,v) in enumerate(o['lines']):
+            amount=(2*v*rest+gross)//(2*gross) if gross else 0
+            rest-=amount
+            gross-=v
+            rate=o['meta'][i]['vat'] if o.get('meta') else 0
+            prior,net=rates.get(rate,(0,0))
+            new=prior+amount
+            updated=(200*new+100+rate)//(2*(100+rate))
+            rates[rate]=(new,updated)
+            o['breakdown'].append(dict(gross=amount,rate=rate,net=updated-net,tax=amount-updated+net))
+            if not o.get('reversal'):
+                total_net+=updated-net
+    return total_net

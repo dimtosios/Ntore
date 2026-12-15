@@ -89,6 +89,7 @@ def shares(total, guests):
 
 def report(s, cost):
     from operations import availability
+    from checks import sales_breakdown
     usable = {k:availability(s,k) for k in ['Κουζίνα',*s['stores']]}
     s['seated'] = {b['table']:b['guests'] for b in s['bookings'] if b['status']=='seated'}
     s['menu'] = {}
@@ -100,13 +101,15 @@ def report(s, cost):
         parts = [cost(store.get(k,[0,0]),q) for k, q in recipe.items()]
         estimate = None if None in parts else sum(parts)
         price = dish['price']
-        s['menu'][name] = dict(**dish, cost=estimate, available=available,
-                               suggested=None if estimate is None else ceil(100 * estimate / s['shop']['target']),
-                               percent=None if estimate is None else round(100 * estimate / price, 1))
+        factor=100+dish.get('vat',0)
+        s['menu'][name] = dict(**dish, hasVariants=any(r['dish']==name and r.get('recipe') for r in s['pricing']),cost=estimate, available=available,
+                               suggested=None if estimate is None else ceil(factor * estimate / s['shop']['target']),
+                               percent=None if estimate is None else round(factor * estimate / price, 1))
     s['waste'] = -sum(m['value'] for m in s['moves'] if m['reason'].startswith('Φύρα'))
     s['waste'] += s.get('lineWaste',0)+sum(o.get('discarded', 0) for o in s['orders'])
     closed = [o for o in s['orders'] if o['status'] == 'closed']
     s['sales'] = sum(o['total'] for o in closed if not o.get('reversal'))
+    s['netSales']=sales_breakdown(closed)
     s['used'] = sum(o['cost'] for o in closed)
     s['bills'] = {}
     for o in s['orders']:

@@ -36,22 +36,15 @@ function itemActions(o){
 }
 function taxes(orders){
   const map=new Map();
-  for(const o of orders){
-    let rest=o.total, gross=o.lines.reduce((a,l)=>a+l[2],0);
-    o.lines.forEach((l,i)=>{
-      const rate=o.meta?.[i]?.vat||0,amount=gross?Math.round(rest*l[2]/gross):0;
-      gross-=l[2];rest-=amount;
-      map.set(rate,(map.get(rate)||0)+amount);
-    });
+  for(const o of orders)for(const {rate,net,tax} of o.breakdown){
+    const pair=map.get(rate)||[0,0];
+    map.set(rate,[pair[0]+net,pair[1]+tax]);
   }
-  return join([...map],([rate,v])=>{
-    const net=Math.round(v*100/(100+rate));
-    return row('Καθαρή αξία '+money(net)+' · ΦΠΑ '+rate+'%',money(v-net));
-  });
+  return join([...map],([rate,[net,tax]])=>row('Καθαρή αξία '+money(net)+' · ΦΠΑ '+rate+'%',money(tax)));
 }
 function taxReceipt(o){
   if(!o.group)return '';
-  return taxes(state.orders.filter(x=>x.group===o.group))+row('Μετρητά / Κάρτα',money(o.cash)+' / '+money(o.card))+
+  return row('Τύπος',esc(o.document||'Λιανική'))+taxes(state.orders.filter(x=>x.group===o.group))+row('Μετρητά / Κάρτα',money(o.cash)+' / '+money(o.card))+
     (o.reversal?'ΑΝΤΙΛΟΓΙΣΜΟΣ · '+esc(o.reversal.reason):'');
 }
 function refunds(o){
@@ -102,7 +95,7 @@ function purchaseComparison(){
 }
 function pricing(){
   const dish=choice('Είδος','dish',opts(Object.keys(state.menu)));
-  const rules={area:'Αίθουσα',channel:'Κανάλι',customer:'Πελάτης',happy:'Happy hour',event:'Εκδήλωση',combo:'Συνδυασμός'};
+  const rules={zone:'Επιβράβευση περιοχής',area:'Αίθουσα',channel:'Κανάλι',document:'Τύπος λογαριασμού',customer:'Πελάτης',happy:'Happy hour',event:'Εκδήλωση',combo:'Συνδυασμός'};
   return panel('Τιμολόγηση',card('Κωδικός και αποθήκη',task('price_rule',dish+hidden('rule','item')+requiredText('Κωδικός','code')+
     choice('Ανάλωση από','location',opts(places()))+amountField('ΦΠΑ εντός τιμής %','vat',0,'min="0" max="100"')+
     '<label><input type="checkbox" name="weight"> Τιμή και συνταγή ανά kg, πώληση σε g</label><label><input type="checkbox" name="local"> Εξαίρεση από κεντρικές τιμές</label>','Εφαρμογή ρυθμίσεων'))+
@@ -111,7 +104,7 @@ function pricing(){
       (key==='combo'?choice('Μαζί με','second',opts(Object.keys(state.menu))):
        ['happy','event'].includes(key)?choice('Ημέρα για Happy hour','weekday',['Δευ','Τρί','Τετ','Πέμ','Παρ','Σάβ','Κυρ'].map((x,i)=>[i,x]))+
        field('Από','start','',key==='happy'?'time':'datetime-local','required')+field('Έως','end','',key==='happy'?'time':'datetime-local','required'):
-       requiredText(key==='channel'?'hall / pickup / delivery':title,'keyValue')+fold('Εναλλακτική συνταγή',join(Object.keys(state.stock),n=>field(n,'mat','','number',`min="0" data-mat="${esc(n)}"`)))),'Νέα τιμή'))))+
+       (key==='document'?choice('Τύπος λογαριασμού','keyValue',opts(['Λιανική','Τιμολόγιο'])):requiredText(key==='channel'?'hall / pickup / delivery':title,'keyValue'))+fold('Εναλλακτική συνταγή',join(Object.keys(state.stock),n=>field(n,'mat','','number',`min="0" data-mat="${esc(n)}"`)))),'Νέα τιμή'))))+
     card('Κανόνες',join(state.pricing,(r,i)=>row(esc([r.dish,rules[r.rule],r.key||r.second||r.start,r.end||''].join(' '))+' · '+money(r.price),button('Αφαίρεση',`act({action:'remove_rule',index:${i}})`))))+
     card('Κατάλογος',join(Object.entries(state.menu),([n,m])=>row(esc(n)+' · '+esc(m.code||'—')+'<br>'+esc(m.location||'Κουζίνα'),money(m.price)+(m.weight?' / kg':'')+' · '+(m.vat||0)+'%'))));
 }
@@ -126,7 +119,7 @@ function network(){
   })+card('Εταιρείες',join([...companies],([k,v])=>row(esc(k),money(v))))+card('Πωλήσεις ανά περιοχή',join([...zones],([k,v])=>row(esc(k),money(v))));
   if(!can('branch'))return panel('Δίκτυο',summary);
   const points=join(all,([k,v])=>`<label><input type="checkbox" name="sites" value="${k}"> ${esc(v)}</label>`);
-  return panel('Δίκτυο',summary+card('Νέο κατάστημα',task('branch',requiredText('Εταιρεία','company')+requiredText('Κατάστημα','title'),'Δημιουργία'))+
+  return panel('Δίκτυο',summary+card('Επιβράβευση περιοχής',task('reward',requiredText('Ζώνη διανομής','zone')+choice('Είδος','dish',opts(Object.keys(state.menu)))+euros('Τελική τιμή €','price'),'Προσφορά σε όλα τα σημεία'))+card('Νέο κατάστημα',task('branch',requiredText('Εταιρεία','company')+requiredText('Κατάστημα','title'),'Δημιουργία'))+
     card('Πρόσβαση',task('grant',choice('Χειριστής','login',opts(state.team.filter(x=>x[1]!=='owner').map(x=>x[0])))+points,'Ενημέρωση πρόσβασης'))+
     card('Κεντρικός κατάλογος',task('bulk',choice('Είδος','dish',opts(Object.keys(state.menu)))+euros('Τιμή €','price')+'<label><input type="checkbox" name="active" checked> Ενεργό</label>'+points,'Μαζική ενημέρωση'))+
     (all.length>1?card('Ενδοδιακίνηση',task('ship',choice('Προορισμός','dest',all.filter(x=>x[0]!==state.site))+material('Υλικό','name')+amountField('Ποσότητα','qty'),'Μεταφορά από κουζίνα')):''));
@@ -147,7 +140,7 @@ function takeaway(){
   const route=open.filter(o=>o.channel==='delivery').sort((a,b)=>a.dispatch.zone.localeCompare(b.dispatch.zone));
   return panel('Παραλαβή και διανομή',card('Νέα παραγγελία',`<form id="take" onsubmit="event.preventDefault();sendTake(this)">
     ${field('Τηλέφωνο','phone','','tel','required')}<button type="button" onclick="lookupPhone(this.form)">Ιστορικό και επανάληψη</button><div id="past"></div>
-    ${requiredText('Πελάτης','customer')}${choice('Κανάλι','channel',[['pickup','Παραλαβή'],['delivery','Διανομή']])}
+    ${requiredText('Πελάτης','customer')}${choice('Τύπος λογαριασμού','document',opts(['Λιανική','Τιμολόγιο']))}${choice('Κανάλι','channel',[['pickup','Παραλαβή'],['delivery','Διανομή']])}
     ${field('Υπόσχεση','promise',localDay()+'T21:00','datetime-local','required')}
     ${field('Διεύθυνση διανομής','address','')}${field('Ζώνη','zone','')}
     <small>Θέση στο τοπικό διάγραμμα διανομής (0–100)</small>
@@ -179,14 +172,14 @@ function lookupPhone(f){
 function sendTake(f){
   const p=Object.fromEntries(new FormData(f));
   const items=Object.fromEntries(Object.keys(state.menu).map((k,i)=>[k,+p['d'+i]]).filter(x=>x[1]));
-  act({...p,x:+p.x,y:+p.y,action:'send',items});
+  confirmPrice({...p,x:+p.x,y:+p.y,action:'send',items});
 }
 function codeOrder(f){
   const i=Object.values(state.menu).findIndex(m=>m.code===f.sku.value);
   if(i<0){alertBox.textContent='Δεν βρέθηκε κωδικός.';return}
   edit(i,+f.units.value);
 }
-let ownTables=false,lineNotes={},clientName='',commonDue='';
+let docKind='',ownTables=false,lineNotes={},clientName='',commonDue='';
 function notes(name){
   const i=Object.keys(state.menu).indexOf(name),info=lineNotes[name]||{};
   return fold('Θέση και οδηγία',field('Θέση (0 για κοινό)','seat',info.seat||0,'number',`min="0" onchange="setLine(${i},'seat',+this.value)"`)+
@@ -204,4 +197,33 @@ function kds(o,area){
 function printBlock(id){
   document.querySelector('#paper').innerHTML='<b>ΜΗ ΦΟΡΟΛΟΓΙΚΟ · '+esc(state.shop.title)+'</b>'+document.getElementById(id).innerHTML;
   window.print();
+}
+let previewNumber=0,pricingBusy=false;
+async function quote(payload){
+  const res=await fetch('/quote',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,site:state.site})});
+  if(res.status===401)throw Error('Χρειάζεται νέα σύνδεση.');
+  const result=await res.json();
+  if(!res.ok)throw Error(result.error||'Έλεγξε τα είδη.');
+  return result;
+}
+async function previewTotal(){
+  const target=document.getElementById('basketTotal'),seq=++previewNumber;
+  if(!target)return;
+  try{
+    const q=await quote({action:'send',table,items:draft,guests:covers,document:docKind,customer:clientName});
+    if(seq===previewNumber)target.textContent='Σύνολο γύρου · '+money(q.total);
+  }catch(e){if(seq===previewNumber)target.textContent=e.message}
+}
+async function confirmPrice(payload){
+  if(pricingBusy||busy)return;
+  pricingBusy=true;
+  const snapshot=JSON.parse(JSON.stringify(payload)),site=state.site;
+  try{
+    const q=await quote(snapshot);
+    if(site!==state.site||JSON.stringify(payload)!==JSON.stringify(snapshot))throw Error('Η παραγγελία άλλαξε. Δοκίμασε ξανά.');
+    if(q.lines.some(([k,n,v])=>v!==Math.round(state.menu[k].price*n/(state.menu[k].weight?1000:1))) &&
+        !confirm('Ειδική τιμή · '+money(q.total)+' · Αποστολή;'))return;
+    await act({...snapshot,expected:q.total,expectedLines:q.lines});
+  }catch(e){alertBox.textContent=e.message;window.scrollTo(0,0)}
+  finally{pricingBusy=false}
 }

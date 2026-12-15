@@ -105,8 +105,11 @@ def change(s, p):
             guests = reservation['guests']
         if not existing and not reservation and not dispatch:
             menu_rules.guard(s,table)
-        entries=menu_rules.select(s,p['items'],seat['area'],channel,p.get('customer',''),menu_rules.local())
-        order = dict(usage=[],meta=[],channel=channel,priority={'delivery':2,'pickup':1,'hall':0}[channel],guests=guests, prep=[], started={}, finished={}, held=p.get('hold') is True,
+        document=p.get('document') or (existing[0].get('document','Λιανική') if existing else 'Λιανική')
+        if document not in ('Λιανική','Τιμολόγιο') or existing and existing[0].get('document','Λιανική')!=document:
+            raise ValueError('Διαφορετικός τύπος λογαριασμού στο ίδιο τραπέζι.')
+        entries=menu_rules.select(s,p['items'],seat['area'],channel,p.get('customer',''),menu_rules.local(),dispatch.get('zone','') if dispatch else '',document)
+        order = dict(document=document,usage=[],meta=[],channel=channel,priority={'delivery':2,'pickup':1,'hall':0}[channel],guests=guests, prep=[], started={}, finished={}, held=p.get('hold') is True,
                      id=len(s['orders']) + 1, table=table, lines=[], total=0,
                      cost=0, status='queue', pending=[], stations=[],
                      created=datetime.now(timezone.utc).isoformat(), note=str(p.get('note', ''))[:150])
@@ -142,10 +145,12 @@ def change(s, p):
             order['dispatch']=dispatch
         if p.get('due'):
             order['due']=datetime.strptime(p['due'],'%Y-%m-%dT%H:%M').isoformat(timespec='minutes')
-        if 'expected' in p and order['total']!=p['expected']:
-            raise ValueError('Η τιμή άλλαξε. Έλεγξε το σύνολο.')
         if existing and existing[-1].get('scope')=='visit':
             checks.price(order,existing[-1]['rate'],existing[-1]['discountReason'],'visit')
+        if 'expected' in p and order['total']!=p['expected']:
+            raise ValueError('Η τιμή άλλαξε. Έλεγξε το σύνολο.')
+        if 'expectedLines' in p and order['lines']!=p['expectedLines']:
+            raise ValueError('Οι τιμές άλλαξαν. Έλεγξε τον κατάλογο.')
         s['orders'].append(order)
         return
     order = s['orders'][positive(p['id']) - 1]
@@ -185,7 +190,7 @@ def independent_order(db, p, revision):
     return seen == revision-start
 
 
-def transact(p=None, *, token=None):
+def transact(p=None, *, token=None, quote=False):
     """Direct calls are for local tests. HTTP always passes a token, including when empty."""
     with sqlite3.connect(DB, timeout=10) as db:
         db.execute('begin immediate' if p is not None else 'begin')
@@ -204,6 +209,12 @@ def transact(p=None, *, token=None):
         workflow.init(s)
         s.setdefault('shifts', [])
         s.setdefault('floor', {str(n):dict(area='Σάλα', seats=4) for n in range(1, s['shop']['tables']+1)})
+        if quote:
+            if p.get('action')!='send' or p.get('site')!=keysite:
+                raise ValueError('Έλεγξε το κατάστημα.')
+            change(s,p)
+            order=s['orders'][-1]
+            return dict(lines=order['lines'],total=order['total'],revision=s['revision'])
         if p is not None:
             action = p['action']
             key = p['key']
@@ -310,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
         return access.login(DB, payload['login'], payload['password'])
 
     def do_POST(self):
-        if self.path not in ('/action','/login','/logout') or self.headers.get('Content-Type') != 'application/json':
+        if self.path not in ('/action','/login','/logout','/quote') or self.headers.get('Content-Type') != 'application/json':
             return self.send_error(400)
         try:
             length = int(self.headers['Content-Length'])
@@ -326,6 +337,10 @@ class Handler(BaseHTTPRequestHandler):
                 with sqlite3.connect(DB) as db:
                     db.execute('delete from sessions where token=?',(access.token_id(self.token()),))
                 return self.reply(b'{}', cookie='')
+            if self.path=='/quote':
+                if payload.get('action')!='send':
+                    raise ValueError('Άκυρη προεπισκόπηση.')
+                return self.reply(json.dumps(transact(payload,token=self.token(),quote=True)).encode())
             if not isinstance(payload.get('operator'), str):
                 raise ValueError('Χρειάζεται ανανέωση της εφαρμογής.')
             data = transact(payload, token=self.token())

@@ -47,7 +47,7 @@ def exercise(browser, url, password):
     page.get_by_text('Σάλτσα ντομάτας · DEMO-2',exact=False).last.wait_for()
     click('Κρατήσεις')
     page.get_by_text('Στοιχεία παρέας',exact=True).click()
-    page.locator('form [name=name]').fill('Δοκιμή')
+    page.locator('form:visible [name=name]').fill('Δοκιμή')
     click('Κράτηση τραπεζιού')
     party=page.locator('section').filter(has_text='Δοκιμή · Τ1')
     party.get_by_role('button',name='Άφιξη').click()

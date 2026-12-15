@@ -38,7 +38,7 @@ def set_rule(s,p):
         if second==dish or second not in s['catalog']:
             raise ValueError('Χρειάζονται δύο διαφορετικά είδη.')
         row.update(second=second)
-    elif rule in ('area','channel','customer'):
+    elif rule in ('area','channel','document','customer'):
         row.update(key=label(p['keyValue']))
         if p.get('recipe'):
             recipe=p['recipe']
@@ -56,9 +56,9 @@ def set_rule(s,p):
     s['pricing'].append(row)
 
 
-def select(s,items,area,channel,customer,stamp):
+def select(s,items,area,channel,customer,stamp,zone='',document='Λιανική'):
     entries={k:dict(s['catalog'][k]) for k in items}
-    for kind in ('area','channel','customer','happy','event'):
+    for kind in ('area','channel','zone','document','customer','happy','event'):
         for r in s['pricing']:
             k=r['dish']
             if k not in entries or r['rule']!=kind:
@@ -69,7 +69,7 @@ def select(s,items,area,channel,customer,stamp):
             elif kind=='event':
                 if not r['start']<=stamp<r['end']:
                     continue
-            elif r['key']!={'area':area,'channel':channel,'customer':customer}[kind]:
+            elif r['key']!={'area':area,'channel':channel,'customer':customer,'zone':zone,'document':document}[kind]:
                 continue
             entries[k].update(price=r['price'],recipe=r.get('recipe',entries[k]['recipe']),rule=kind)
     for k,m in entries.items():

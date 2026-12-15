@@ -327,3 +327,87 @@ class Audit(unittest.TestCase):
         self.act('ready',id=1,station='Κουζίνα')
         self.act('settle',table=1)
         self.assertEqual(self.read()['shifts'][0]['expected'],2134)
+    def test_return_after_consumption(self):
+        self.act('open_shift',opening=0)
+        for n,v in [(1,3850),(2,2500)]:
+            self.act('vendor',code=str(n),name='V'+str(n))
+            for kind in ('PO','INV'):
+                self.act('purchase',kind=kind,supplier=n,date='2020-01-01',ref=kind+str(n),
+                         lines=[dict(name='Φέτα',qty=2000,net=v,rate=13)])
+        self.act('send',**self.send)
+        self.act('ready',id=1)
+        self.act('settle',table=1,cash=410)
+        before=self.read()['stock']['Φέτα'][1]
+        s=self.doc('RETURN','RET',source=2,lines=[dict(name='Φέτα',qty=1000)])
+        r=s['documents'][-1]
+        self.assertEqual(r['net'],before-s['stock']['Φέτα'][1]+r['variance'])
+        self.assertNotIn('network',s)
+        s=self.read()
+        self.assertEqual(s['network']['1']['returns'],1925)
+        self.assertEqual(s['network']['1']['purchases'],6350)
+        self.assertEqual(s['audit'][-1]['before']-s['audit'][-1]['after'],r['total'])
+
+    def test_cross_site_recall(self):
+        self.act('branch',title='Νότια',company='Ντορέ')
+        self.act('switch',dest='2')
+        s=self.act('receive',name='Λεμόνι',qty=250,value=350,lot='NEW',expiry='2098-01-01')
+        uid=s['lots'][-1]['uid']
+        self.act('ship',name='Λεμόνι',qty=100,dest='1')
+        self.act('ship',name='Λεμόνι',qty=100,dest='1',site='2')
+        self.act('recall',uid=uid,reason='test')
+        s=self.act('switch',dest='1')
+        for x in s['lots'][-2:]:
+            r=s['registry'][x['uid']]
+            self.assertTrue(r['blocked'])
+            self.assertEqual(r['origin'],['2',uid])
+        self.assertEqual(s['menu']['Λεμονάδα']['available'],1500//90)
+
+    def test_sales_vat(self):
+        self.act('open_shift',opening=0)
+        for d,c,r in [('Λεμονάδα','D',24),('Χωριάτικη','S',13)]:
+            self.act('price_rule',dish=d,rule='item',code=c,location='Κουζίνα',vat=r)
+        self.act('send',table=1,items={'Λεμονάδα':2,'Χωριάτικη':1})
+        self.act('start',id=1,station='Μπαρ')
+        self.act('ready',id=1,station='Μπαρ')
+        self.act('pay_item',id=1,line=0,qty=1,method='cash')
+        self.act('ready',id=1,station='Κουζίνα')
+        s=self.act('settle',table=1)
+        self.assertEqual(s['netSales'],323+323+796)
+        self.assertEqual(s['sales'],s['netSales']+sum(l['tax'] for o in s['orders'] for l in o['breakdown']))
+        self.assertEqual(s['shifts'][0]['cash'],1700)
+        s=self.act('reverse',id=1,reason='Διόρθωση')
+        self.assertEqual((s['sales'],s['netSales']),(400,323))
+
+    def test_reward(self):
+        self.act('open_shift',opening=0)
+        self.act('reward',zone='Λιμάνι',dish='Λεμονάδα',price=320)
+        args=dict(customer='Μ',phone='123',address='Ακτή',zone='Λιμάνι',x=20,y=70,
+                  channel='delivery',promise='2030-01-01T18:00',items={'Λεμονάδα':1})
+        s=self.act('send',**args)
+        self.assertEqual(s['orders'][0]['total'],320)
+        self.act('ready',id=1,station='Μπαρ')
+        self.act('courier',id=1,courier='Δ')
+        self.act('depart',id=1)
+        s=self.act('settle',table=100001,cash=200)
+        self.assertEqual(s['network']['1']['zones'],{'Λιμάνι':320})
+        self.assertEqual(self.act('send',**dict(args,zone='Χώρα'))['orders'][1]['total'],400)
+
+    def test_quote_reprice(self):
+        self.act('open_shift',opening=0)
+        before=self.read()
+        p=dict(action='send',site='1',**self.send)
+        v=server.transact(p,token=self.tokens['owner'],quote=True)
+        self.assertEqual(before,self.read())
+        self.act('price_rule',dish='Χωριάτικη',rule='area',keyValue='Σάλα',price=820)
+        self.reject('send',**self.send,expected=v['total'],expectedLines=v['lines'])
+
+    def test_document(self):
+        self.act('open_shift',opening=0)
+        for k,key,price in [('area','Σάλα',850),('document','Τιμολόγιο',800),('customer','VIP',750)]:
+            self.act('price_rule',dish='Χωριάτικη',rule=k,keyValue=key,price=price)
+        self.act('send',document='Τιμολόγιο',**self.send)
+        self.reject('send',document='Λιανική',**self.send)
+        self.act('send',**self.send)
+        self.act('send',customer='VIP',**self.send)
+        s=self.act('send',table=2,items=self.send['items'])
+        self.assertEqual([o['total'] for o in s['orders']],[800,800,750,850])
