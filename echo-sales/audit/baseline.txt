@@ -1,0 +1,88 @@
+PASS 44100 Hz first frame, key transitions and role order
+PASS 48000 Hz first frame, key transitions and role order
+FAIL Stop immediately after a short customer utterance retains its words 
+  Expected values to be strictly equal:
++ actual - expected
+
++ undefined
+- 'Μπορώ να τα δοκιμάσω πρώτα;'
+
+FAIL Stop while final request in flight retains its result 
+  Expected values to be strictly equal:
++ actual - expected
+
++ undefined
+- 'Πόσο κοστίζουν τα ακουστικά;'
+
+PASS New conversation must ignore late prior results
+FAIL Delayed successful preview survives empty final 
+  Expected values to be strictly equal:
++ actual - expected
+
++ undefined
+- 'Μπορώ να τα δοκιμάσω πρώτα;'
+
+FAIL Delayed successful preview survives failed final 
+  Expected values to be strictly equal:
++ actual - expected
+
++ undefined
+- 'Μπορώ να τα δοκιμάσω πρώτα;'
+
+FAIL Visible preview survives network error on final 
+  Expected values to be strictly equal:
++ actual - expected
+
++ undefined
+- 'Μπορώ να τα δοκιμάσω πρώτα;'
+
+FAIL Automatic speaker ID pending does not block words or conditional advice 
+  {"heard":"","stage":"Έναρξη"}
+FAIL Cancel training leaves original Space assignment intact 
+  Expected values to be strictly equal:
+
+-1 !== -2
+
+FAIL Skip training restores two-person Space controls 
+  Expected values to be strictly equal:
+
+'0' !== '1'
+
+PASS Space release closes seller before customer even with slow first final
+FAIL Manual correction on a failed provisional utterance cannot reassign next speaker 
+  Expected values to be strictly equal:
+
+1 !== 0
+
+FAIL A long calibration sample stays in its own role until a pause 
+  Expected values to be strictly equal:
+
+0 !== 1
+
+PASS Late AI response from an earlier turn cannot overwrite current price card
+PASS Active speaker mode changes create a boundary and retain prior words
+PASS Blur releases seller key before any customer speech
+PASS An ambiguous voice shows provisional customer advice without inventing a role
+PASS A silent ASR result does not fabricate a new turn
+FAIL First customer card remains readable when seller speaks 
+  The input did not match the regular expression /Κόστος/. Input:
+
+'Ακρόαση'
+
+FAIL Late automatic speaker result respects explicit user correction 
+  Expected values to be strictly equal:
+
+'0' !== '1'
+
+FAIL Two fast turns can be read before the first speaker identification finishes 
+  Expected values to be strictly deep-equal:
++ actual - expected
+
++ []
+- [
+-   'Μπορώ να τα δοκιμάσω πρώτα;',
+-   'Πόσο κοστίζουν τα ακουστικά;'
+- ]
+
+PASS Brief phrase survives quiet unvoiced onset in the PCM buffer
+10 passed, 13 failed

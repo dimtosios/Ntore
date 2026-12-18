@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+.bootstrap/
+.env*
+*.zip
+*.log
+*.onnx
+*.safetensors
+*.npz
+seller.json
+*.wav
+*.m4a
+*.mov

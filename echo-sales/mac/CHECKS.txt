@@ -1,0 +1,51 @@
+Echo Sales 12 • Έλεγχοι εγκατάστασης
+
+Δοκιμή σε Linux με προσωρινό περιβάλλον Python, προσομοιωμένες βιβλιοθήκες μοντέλων και υποκατάστατα για osacompile και Finder. Ελέγχθηκαν η μεταφορά από EchoMac 2 χωρίς ready8, η επανάληψη εγκατάστασης χωρίς τον παλιό φάκελο, το αμετάβλητο αρχείο προφίλ, η επιλογή τοπικών μοντέλων και η επαναχρησιμοποίηση της θύρας. Ο έλεγχος δεν πιστοποιεί την εκτέλεση AppleScript ή MLX στο macOS. Οι παλιότερες σειρές 23 και 3 δοκιμών της συζήτησης εκτελέστηκαν εκ νέου με προσομοιωμένες απαντήσεις.
+
+Echo 11 • Δοκιμές προφίλ
+
+Έλεγχος αποθήκευσης, ακύρωσης, ανάγνωσης από νέα διεργασία, απόρριψης ασύμβατων δειγμάτων, δικαιωμάτων αρχείου και διαγραφής με προσωρινό κατάλογο και συνθετικά δεδομένα.
+Έλεγχος της ροής τριών δειγμάτων, της επιλογής προφίλ μετά από Νέα συζήτηση και των τριών καταστάσεων ομιλητή με προσομοιωμένες απαντήσεις.
+Οι δύο προηγούμενες σειρές 23 και 3 δοκιμών επαναλήφθηκαν στην έκδοση 11. Δεν πρόκειται για μέτρηση βιομετρικής ακρίβειας.
+
+Ιστορικό προηγούμενης έκδοσης
+Echo 10 • Ανεξάρτητος έλεγχος με GPT-6.3 Astra, High
+
+Αρχικός έλεγχος του πακέτου Echo 9 με 23 σενάρια. Πέρασαν 10 και απέτυχαν 13.
+Στην έκδοση Echo 10 επαναλήφθηκαν τα ίδια σενάρια. Πέρασαν και τα 23.
+Ο επανέλεγχος εντόπισε τρία επιπλέον σφάλματα κατά την αλλαγή συνεδρίας, την εκκίνηση και τη διακοπή. Μετά τις διορθώσεις πέρασαν και τα τρία πρόσθετα σενάρια.
+
+Οι δοκιμές εκτέλεσαν τα σενάρια JavaScript του ZIP με τεχνητό ήχο και προγραμματισμένες απαντήσεις υπηρεσιών. Ο έλεγχος Python χρησιμοποίησε προσομοίωση της διασύνδεσης Sherpa και πραγματικό τοπικό HTTP με προσομοιωμένα μοντέλα.
+Δεν μετρήθηκε χρόνος ή ακρίβεια με μικρόφωνο Mac. Δεν επιβεβαιώθηκε αναγνώριση πραγματικών ομιλητών ή ακρίβεια ελληνικής μεταγραφής.
+Οι χρόνοι στα διαγνωστικά είναι σε ms. Το first-text μετρά από την έναρξη του τμήματος έως το πρώτο μη κενό κείμενο. Το processed καταγράφει τον χρόνο αναμονής και επεξεργασίας από το αίτημα τελικής μεταγραφής.
+
+Αποτελέσματα της τελικής προσομοίωσης
+PASS 44100 Hz first frame, key transitions and role order
+PASS 48000 Hz first frame, key transitions and role order
+PASS Stop immediately after a short customer utterance retains its words
+PASS Stop while final request in flight retains its result
+PASS New conversation must ignore late prior results
+PASS Delayed successful preview survives empty final
+PASS Delayed successful preview survives failed final
+PASS Visible preview survives network error on final
+PASS Automatic speaker ID pending does not block words or conditional advice
+PASS Cancel training leaves original Space assignment intact
+PASS Skip training restores two-person Space controls
+PASS Space release closes seller before customer even with slow first final
+PASS Manual correction on a failed provisional utterance cannot reassign next speaker
+PASS A long calibration sample stays in its own role until a pause
+PASS Late AI response from an earlier turn cannot overwrite current price card
+PASS Active speaker mode changes create a boundary and retain prior words
+PASS Blur releases seller key before any customer speech
+PASS An ambiguous voice shows provisional customer advice without inventing a role
+PASS A silent ASR result does not fabricate a new turn
+PASS First customer card remains readable when seller speaks
+PASS Late automatic speaker result respects explicit user correction
+PASS Two fast turns can be read before the first speaker identification finishes
+PASS Brief phrase survives quiet unvoiced onset in the PCM buffer
+23 passed, 0 failed
+PASS Stop retains an already requested speaker estimate
+PASS Coach from a previous session cannot block first suggestion refinement after reset
+PASS Selecting automatic during startup cannot throw
+3 passed, 0 failed
+Packaged native adapter contract, startup flag, local HTTP routes OK
