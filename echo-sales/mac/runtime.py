@@ -6,29 +6,78 @@ CACHE=Path(HF_HUB_CACHE)
 SPEAKER='3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx'
 REPOS={'Whisper':'mlx-community/whisper-large-v3-turbo','Small':'mlx-community/whisper-small-mlx','Qwen':'mlx-community/Qwen3-1.7B-4bit'}
 
+import secrets,hashlib,time
+SPEAKER_SHA='f1ee61be04000b50392a63442e5dd9feaea7e81dddd494d3647cf1c3d88a1498'
+def valid_speaker(path):
+    if not path.is_file() or path.stat().st_size!=39593762:return False
+    with path.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()==SPEAKER_SHA
+
+def json_object(path):
+    with path.open() as f:
+        obj=json.load(f)
+    if not obj or not isinstance(obj,dict):raise ValueError('invalid JSON')
+    return obj
+
+def weight_ok(path):
+    # A complete safetensors payload ends at the final tensor's data offset.
+    size=path.stat().st_size
+    with path.open('rb') as f:
+        n=int.from_bytes(f.read(8),'little')
+        if not 2<n<=min(size-8,32000000):return False
+        header=json.loads(f.read(n))
+    ends=[v['data_offsets'][1] for k,v in header.items() if k!='__metadata__']
+    return bool(ends) and max(ends)>0 and 8+n+max(ends)==size
+
+def complete(p,name):
+    try:
+        json_object(p/'config.json')
+        if name=='Qwen':
+            json_object(p/'tokenizer_config.json')
+            json_object(p/'tokenizer.json')
+        indices=list(p.glob('*.safetensors.index.json'))
+        if indices:
+            parts={v for index in indices for v in json_object(index)['weight_map'].values()}
+            return bool(parts) and all(Path(f).name==f and f.endswith('.safetensors') and weight_ok(p/f) for f in parts)
+        if name=='Qwen':return weight_ok(p/'model.safetensors')
+        return any(weight_ok(p/f) for f in ['weights.safetensors','model.safetensors'] if (p/f).exists())
+    except (ValueError,OSError,TypeError,KeyError,AttributeError,IndexError,OverflowError):return False
+
+def roots():
+    paths=[CACHE,Path.home()/'.cache/huggingface/hub']
+    try:paths.insert(0,Path((BASE/'hub-location').read_text().strip()))
+    except OSError:pass
+    return list(dict.fromkeys(paths))
+
 def find_models():
-    roots=[CACHE,Path.home()/'.cache/huggingface/hub']
-    if (BASE/'hub-location').is_file():roots.insert(0,Path((BASE/'hub-location').read_text().strip()))
     found={}
     for name,repo in REPOS.items():
-        for root in dict.fromkeys(roots):
+        for root in roots():
             folder=root/('models--'+repo.replace('/','--'))/'snapshots'
             if not folder.is_dir():continue
             for p in sorted(folder.iterdir(),key=lambda x:x.stat().st_mtime,reverse=True):
-                if not (p/'config.json').is_file():continue
-                if name=='Qwen' and not (p/'tokenizer_config.json').is_file():continue
-                if not any(w.is_file() and w.stat().st_size for pattern in ('*.safetensors','*.npz') for w in p.glob(pattern)):continue
-                if any(w.is_symlink() and not w.exists() for w in p.iterdir()):continue
-                found[name]=str(p);break
+                if complete(p,name):
+                    found[name]=str(p);break
             if name in found:break
     return found
 
 def show(port):
-    url='http://127.0.0.1:'+str(int(port))
+    # Send a fresh launch nonce only to the browser. The process consumes its hash once.
+    token=secrets.token_urlsafe(32)
+    proof=BASE/('launch-'+hashlib.sha256(token.encode()).hexdigest())
+    with proof.open('x') as f:f.write(str(int(port)))
+    url='http://127.0.0.1:'+str(int(port))+'/?t='+token
     if sys.platform=='darwin':
         if subprocess.run(['/usr/bin/open','-a','Google Chrome',url],stderr=subprocess.DEVNULL).returncode:
             subprocess.run(['/usr/bin/open',url])
     else:webbrowser.open(url)
+
+def redeem(token,port):
+    path=BASE/('launch-'+hashlib.sha256(token.encode()).hexdigest())
+    try:
+        if path.is_symlink() or time.time()-path.stat().st_mtime>60 or path.read_text()!=str(port):return False
+        path.unlink()
+        return True
+    except OSError:return False
 
 def single_instance():
     BASE.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -39,5 +88,7 @@ def single_instance():
         port=handle.read().strip()
         if port.isdecimal():show(int(port))
         return None
+    for p in BASE.glob('launch-*'):
+        if len(p.name)==71 and p.is_file():p.unlink(missing_ok=True)
     handle.seek(0);handle.truncate()
     return handle

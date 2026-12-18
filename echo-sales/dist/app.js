@@ -32,7 +32,7 @@ function testMatch(t){
  const n=Math.min(...errors)
  return n<=2?' sample='+(errors.indexOf(n)+1)+' edits='+n:''
 }
-function reportText(){return (window.localStart?'Echo Sales 12':'Echo 8')+' · ms · '+(window.localStart?'Mac':R?'WebSpeech':'No ASR')+'\n'+events.join('\n')}
+function reportText(){return (window.localStart?'Echo Sales 13':'Echo 8')+' · ms · '+(window.localStart?'Mac':R?'WebSpeech':'No ASR')+'\n'+events.join('\n')}
 $('report').onclick=async()=>{let data=reportText();try{await navigator.clipboard.writeText(data);$('copied').textContent='Αντιγράφηκαν. Επικόλλησέ τα στη συνομιλία.'}catch{window.prompt('Αντιγραφή διαγνωστικών',data)}}
 function localAdvice(list){
  const a=coach(list),r=list.at(-1)
@@ -106,6 +106,7 @@ function refresh(){
 }
 let draft=null,lastText=0,recognitionOnly=false,speechSince=0,firstVoice=0
 function preview(){
+ if(window.localStart){draft=null;display();return}
  draft=null
  if(interim.trim()){
   let role=speakerNow()

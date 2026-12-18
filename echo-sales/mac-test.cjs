@@ -23,12 +23,12 @@ async function test(){
  run('begin(epoch)')
  const tick=()=>new Promise(setImmediate)
  function audio(n,l=.025){for(let i=0;i<n;i++){clock+=43;port.onmessage({data:new Float32Array(2048).fill(l)})}}
- audio(31);await tick()
- assert.ok(run('draft'));assert.equal(elements.stage.textContent,'Δοκιμή');assert.match(elements.q.textContent,/πατέρας/)
- audio(10,0);await tick()
+ audio(72);await tick()
+ assert.ok(run('interim'));assert.equal(elements.stage.textContent,'Έναρξη');audio(20,0);await tick();assert.equal(elements.stage.textContent,'Δοκιμή');assert.match(elements.q.textContent,/πατέρας/)
+ audio(20,0);await tick()
  assert.equal(run('rows.length'),1);assert.equal(run('rows[0].s'),0)
  assert.equal(calls.filter(x=>x==='/speech').length,2)
- run('hold(true)');audio(14);run('hold(false)');audio(16);audio(10,0);await tick()
+ run('hold(true)');audio(14);run('hold(false)');audio(16);audio(20,0);await tick()
  assert.equal(run('rows.map(r=>r.s).join()'),'0,1,0')
  assert.equal(calls.includes('/voice'),false)
  console.log('No pitch, preview, automatic pause and Space OK')
@@ -39,10 +39,10 @@ async function test(){
  assert.equal(run('cal'),0)
  clock+=700;voice='[1,0]';audio(61);audio(16,0);await tick()
  assert.equal(run('cal'),-1)
- audio(29);await tick();assert.equal(run('roleGuess'),0)
- voice='[0,1]';audio(9);await tick();audio(10);await tick();audio(10);await tick()
+ audio(39);await tick();assert.equal(run('roleGuess'),0)
+ voice='[0,1]';audio(12);await tick();audio(13);await tick();audio(12);await tick()
  assert.ok(run("events.some(x=>x.includes('speaker-cut'))"))
- audio(11,0);await tick()
+ audio(20,0);await tick()
  assert.equal(run('rows.at(-1).s'),1)
  run('mode(false)');assert.equal(run('refs[0]'),null);assert.equal(elements.speaker.value,-2)
  console.log('Calibration, rolling speaker cut and reset OK')
@@ -53,7 +53,8 @@ async function test(){
  box.confirm=()=>true
  box.fetch=async (route,arg)=>{
   if(route==='/mine')return {ok:true,text:async()=>mine}
-  if(['/forget-seller','/save-seller'].includes(route)){
+  if(['/forget-seller','/save-seller','/calibrate'].includes(route)){
+   if(route==='/calibrate')assert.equal(JSON.parse(arg.body).length,5)
    if(route==='/save-seller')assert.equal(JSON.parse(arg.body).length,3)
    calls.push(route);return {ok:true,text:async()=>'ok'}
   }
@@ -68,10 +69,17 @@ async function test(){
  assert.equal(calls.includes('/save-seller'),false)
  await elements.sampleSave.onclick()
  assert.equal(elements.speaker.value,-3)
+ elements.room.onclick();await elements.sampleStart.onclick()
+ audio(470);await tick()
+ assert.equal(run('records.length'),5);assert.equal(stopped,3)
+ assert.equal(calls.includes('/calibrate'),false)
+ await elements.sampleSave.onclick()
+ assert.equal(calls.includes('/calibrate'),true)
+ console.log('20 second room check with explicit calibration save OK')
  run('mode(false)');assert.equal(elements.speaker.value,-3)
  await run('active=true;ctx=mockCtx;localStart(epoch)')
  run('begin(epoch)')
- for(const r of ['1','0','-1']){mine=r;audio(23);audio(11,0);await tick()}
+ for(const r of ['1','0','-1']){mine=r;audio(23);audio(20,0);await tick()}
  assert.equal(run('rows.map(r=>r.s).join()'),'1,0,-1')
  run('stop()');await elements.forgetMe.onclick()
  assert.equal(elements.speaker.value,-2);assert.equal(run('personalEnabled'),false)

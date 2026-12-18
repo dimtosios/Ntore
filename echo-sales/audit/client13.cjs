@@ -1,0 +1,42 @@
+const source=require('fs').readFileSync(__dirname+'/regression.cjs','utf8')
+function add(){
+ for(const rate of [44100,48000])test(rate+' Hz 30 seconds at RMS 0.004 after silence produce no speech calls',async()=>{
+  const b=await setup({rate})
+  await b.pcm(1800,0);await b.pcm(30000,.004*Math.SQRT2);await b.pcm(850,0)
+  assert.equal(b.calls.filter(x=>x.name==='speech').length,0)
+  await b.pcm(1100);await b.pcm(900,.004*Math.SQRT2)
+  assert.equal(b.rows().length,1)
+ })
+ test('Short phrase with a 400 ms pause stays together and has no preview request',async()=>{
+  const b=await setup()
+  await b.pcm(800);await b.pcm(400,0);await b.pcm(800);await b.pcm(900,0)
+  assert.equal(b.calls.filter(x=>x.name==='speech').length,1)
+  assert.equal(b.rows().length,1)
+ })
+ test('A price preview stays provisional and the complete six-second turn gives trial advice',async()=>{
+  const b=await setup({speech:i=>i?ask:price})
+  await b.pcm(6000)
+  assert.equal(b.run('interim'),price)
+  assert.notEqual(b.el('stage').textContent,'Κόστος')
+  assert.equal(b.rows().length,0)
+  await b.pcm(860,0)
+  assert.equal(b.rows().length,1)
+  assert.equal(b.el('stage').textContent,'Δοκιμή')
+  assert.ok(b.calls.filter(x=>x.name==='speech')[1].body.length>=6*16000)
+ })
+ test('A late preview cannot block a final request or overwrite a completed row',async()=>{
+  const d=deferred(),b=await setup({speech:i=>i?ask:d.promise})
+  await b.pcm(3340);await b.pcm(870,0)
+  assert.equal(b.rows()[0].t,ask)
+  d.release(price);await b.wait(300)
+  assert.equal(b.rows()[0].t,ask);assert.equal(b.run('interim'),'')
+ })
+ test('Uncertain role can request Qwen with the role warning still shown',async()=>{
+  const b=await setup({auto:true,voice:()=>'[0.71,0.71]',coach:()=>'Πού θα θέλατε να τα δοκιμάσετε;'})
+  await b.pcm(1590);await b.pcm(1260,0)
+  assert.equal(b.roles(),'-1')
+  assert.equal(b.calls.filter(x=>x.name==='coach').length,1)
+  assert.match(b.el('timing').textContent,/αν μίλησε ο πελάτης/)
+ })
+}
+eval(source.slice(0,source.indexOf('for(const rate of [44100'))+';('+add.toString()+')()\n'+source.slice(source.indexOf(';(async()=>{')))

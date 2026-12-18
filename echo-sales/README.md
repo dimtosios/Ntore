@@ -1,4 +1,6 @@
-# Echo Sales · Apple Silicon review
+# Echo Sales 13 · Apple Silicon review
+
+See [the audit follow-up](audit/FIXES.md) for the changes by finding and the remaining physical Mac checks.
 
 Echo Sales is a standalone Greek-language, in-person sales assistant. This directory is independent of the restaurant app at repository root. Start the review here. The Mac package uses local speech recognition, speaker matching, a rules-based first suggestion and optional local Qwen refinement. Use synthetic conversations with the agreement of everyone present.
 
@@ -18,6 +20,9 @@ node live-test.cjs
 node mac-test.cjs
 node audit/regression.cjs dist/EchoSetup.zip
 node audit/extra.cjs dist/EchoSetup.zip
+node audit/advice.cjs
+node audit/client13.cjs dist/EchoSetup.zip
+python3 audit/worker.py
 ```
 
 The generated file is `dist/EchoSetup.zip`. Build before running the tests against it. The shared UI files in `dist/` are inputs. The packaging script strips the hosted Plus panel and injects the seller controls. The Mac server embeds its own session metadata and loads the local microphone client. The optional hosted Plus distribution and old installers are outside the Mac review.
@@ -34,4 +39,4 @@ Please inspect this branch in read-only mode first. Report reproducible defects 
 
 ## Test boundaries
 
-The installer upgrades an existing working Echo 8–11 Python environment. It is not a clean-machine bootstrapper. See `mac/README.txt` for operating instructions and `mac/CHECKS.txt` for earlier results. The portable installer simulation substitutes the model packages, Finder and AppleScript compiler. The JS regression harness uses scripted model replies and synthetic PCM. A green run does not establish real-world inference speed or accuracy. The failures in `audit/baseline.txt` refer to Echo 9.
+The installer upgrades an existing working Echo 8–12 Python environment. It is not a clean-machine bootstrapper. See `mac/README.txt` for operating instructions and `mac/CHECKS.txt` for earlier results. The portable installer simulation substitutes the model packages, Finder and AppleScript compiler. The JS regression harness uses scripted model replies and synthetic PCM. A green run does not establish real-world inference speed or accuracy. The failures in `audit/baseline.txt` refer to Echo 9.

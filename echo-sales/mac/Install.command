@@ -6,10 +6,11 @@ if [ "$(uname -m)" != arm64 ]; then echo "Χρειάζεται Mac με Apple Si
 base="$HOME/Library/Application Support/EchoSales"
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1
 # Prefer the permanent runtime. Accept old version folders, even with numeric suffixes.
+legacy='^Echo[[:space:]]?(Mac|8|9|10|11)([[:space:]](\([0-9]+\)|[0-9]+))?$'
 for folder in "$base/runtime" "$HOME/Downloads/Echo11/.venv" "$HOME"/Downloads/Echo*/.venv; do
   if [ "$folder" != "$base/runtime" ]; then
     prev="$(basename "$(dirname "$folder")")"
-    [[ "$prev" =~ ^Echo(Mac|9|10|11)([[:space:]][0-9]+)?$ ]] || continue
+    [[ "$prev" =~ $legacy ]] || continue
   fi
   py="$folder/bin/python"
   [ -x "$py" ] || continue

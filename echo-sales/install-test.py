@@ -30,6 +30,7 @@ with tempfile.TemporaryDirectory(prefix='echo test ') as folder:
     fakeCompile.write_text('#!/bin/bash\nmkdir "$2"\n')
     fakeCompile.chmod(0o755)
     inst.write_text(inst.read_text().replace('/usr/bin/osacompile',str(fakeCompile)).replace('/usr/bin/open','/bin/true'))
+    inst.write_text(inst.read_text().replace("HERE=Path","valid_speaker=lambda p:p.is_file() and p.read_bytes()==b'simulated'\nHERE=Path"))
     base=home/'Library/Application Support/EchoSales'
     base.mkdir(parents=True)
     profile=base/'seller.json';profile.write_bytes(b'unchanged')
@@ -39,6 +40,23 @@ with tempfile.TemporaryDirectory(prefix='echo test ') as folder:
     old=(base/'current').resolve()
     assert (prev/SPEAKER).exists() and (base/SPEAKER).read_bytes()==b'simulated'
     assert profile.read_bytes()==b'unchanged'
+    import fcntl
+    with (base/'server.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        r=subprocess.run(['bash','Install.command'],cwd=app,env=env,capture_output=True,text=True)
+        assert r.returncode and 'Έξοδος' in r.stderr and old==(base/'current').resolve()
+    for foldername in ('Echo8','Echo 11','Echo11 (1)'):
+        moved=home/'Downloads'/foldername/'.venv'
+        moved.parent.mkdir()
+        prev.rename(moved)
+        prev=moved
+        (base/'runtime/bin/python').unlink()
+        upgrade()
+        assert (base/'runtime/bin/python').exists()
+    assert len(list(base.glob('runtime.broken-*')))==3
+    assert len(list(base.glob('v13-*')))==2
+    assert profile.read_bytes()==b'unchanged'
+    print('Lock guard, folder variants, broken runtime recovery and managed version retention OK')
     prev.rename(home/'unavailable')
     py=base/'runtime/bin/python'
     stamp=(base/'runtime/pyvenv.cfg').stat().st_mtime_ns
@@ -58,7 +76,23 @@ assert server.STATES['Whisper']==server.STATES['Qwen']=='λείπει'
 for key in ('Whisper','Qwen'):
     path=runtime.CACHE/('models--'+runtime.REPOS[key].replace('/','--'))/'snapshots/abc'
     path.mkdir(parents=True)
-    for f in ['config.json','model.safetensors','tokenizer_config.json']:(path/f).write_text('test')
+    for f in ['config.json','tokenizer_config.json']:(path/f).write_text('{"ok":1}')
+    header=b'{"w":{"data_offsets":[0,4]}}'
+    good=len(header).to_bytes(8,'little')+header+b'data'
+    w=path/'model.safetensors'
+    w.write_bytes(good[:-1])
+    assert not runtime.complete(path,key)
+    w.write_bytes(good)
+    if key=='Qwen':
+        assert not runtime.complete(path,key)
+        (path/'tokenizer.json').write_text('{"ok":1}')
+        index=path/'model.safetensors.index.json'
+        index.write_text('{"weight_map":{"a":"model.safetensors","b":"part.safetensors"}}')
+        assert not runtime.complete(path,key)
+        (path/'part.safetensors').write_bytes(good)
+    assert runtime.complete(path,key)
+assert not runtime.valid_speaker(runtime.BASE/runtime.SPEAKER)
+server.valid_speaker=lambda p: True
 assert set(runtime.find_models())=={'Whisper','Qwen'}
 server.setup=lambda:None
 server.load_brain=lambda:None

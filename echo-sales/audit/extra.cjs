@@ -3,7 +3,7 @@ const source=require('fs').readFileSync(__dirname+'/regression.cjs','utf8')
 function add(){
  test('Stop retains an already requested speaker estimate',async()=>{
   const delayed=deferred(),b=await setup({auto:true,voice:()=>delayed.promise})
-  await b.pcm(910);await b.pcm(550,0)
+  await b.pcm(910);await b.pcm(850,0)
   assert.equal(b.rows().length,1)
   b.el('mic').onclick();await b.wait(80)
   delayed.release('[0,1]');await b.wait(1400)

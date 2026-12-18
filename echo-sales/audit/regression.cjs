@@ -75,7 +75,7 @@ const test=(name,f)=>checks.push([name,f])
 for(const rate of [44100,48000])test(rate+' Hz first frame, key transitions and role order',async()=>{
  const b=await setup({rate,speech:i=>[seller,ask,seller][i]})
  b.key(true); await b.pcm(460); b.key(false); await b.pcm(630); b.key(true); await b.pcm(410); b.key(false)
- await b.pcm(700,0)
+ await b.pcm(850,0)
  assert.equal(b.roles(),'1,0,1')
  const first=b.calls.find(c=>c.name==='speech').body
  assert.ok(first.some(x=>Math.abs(x)>.01))
@@ -86,33 +86,33 @@ test('Stop immediately after a short customer utterance retains its words',async
 })
 test('Stop while final request in flight retains its result',async()=>{
  const reply=deferred(),b=await setup({speech:()=>reply.promise})
- await b.pcm(500);await b.pcm(650,0)
+ await b.pcm(500);await b.pcm(850,0)
  assert.ok(b.calls.some(c=>c.name==='speech'))
  b.el('mic').onclick();reply.release(price);await b.wait(1200)
  assert.equal(b.rows()[0]?.t,price)
 })
 test('New conversation must ignore late prior results',async()=>{
  const reply=deferred(),b=await setup({speech:()=>reply.promise})
- await b.pcm(600);await b.pcm(660,0);b.el('reset').onclick();reply.release(ask);await b.wait(2000)
+ await b.pcm(600);await b.pcm(850,0);b.el('reset').onclick();reply.release(ask);await b.wait(2000)
  assert.equal(b.rows().length,0)
 })
 for(const response of ['',false])test('Delayed successful preview survives '+(response===false?'failed':'empty')+' final',async()=>{
  const reply=deferred(),b=await setup({speech:i=>i?response:reply.promise})
- await b.pcm(1420); assert.ok(b.calls.some(c=>c.name==='speech'))
- await b.pcm(700,0);reply.release(ask);await b.wait(1500)
+ await b.pcm(3100); assert.ok(b.calls.some(c=>c.name==='speech'))
+ await b.pcm(850,0);reply.release(ask);await b.wait(1500)
  assert.equal(b.rows()[0]?.t,ask)
  assert.match(b.el('stage').textContent,/Δοκιμή/)
 })
 test('Visible preview survives network error on final',async()=>{
  const b=await setup({speech:i=>i?false:ask})
- await b.pcm(1550);assert.match(b.el('heard').textContent,/δοκιμάσω/)
- await b.pcm(700,0);await b.wait(1200)
+ await b.pcm(3100);assert.match(b.el('heard').textContent,/δοκιμάσω/)
+ await b.pcm(850,0);await b.wait(1200)
  assert.equal(b.rows()[0]?.t,ask)
 })
 test('Automatic speaker ID pending does not block words or conditional advice',async()=>{
  const delay=deferred(),b=await setup({auto:true,voice:()=>delay.promise})
- await b.pcm(1550);await b.wait(200)
- const heard=b.el('heard').textContent,stage=b.el('stage').textContent
+ await b.pcm(3100);await b.wait(200)
+ const heard=b.el('heard').textContent;await b.pcm(850,0);const stage=b.el('stage').textContent
  delay.release('[1,0]');await b.pcm(800,0)
  assert.ok(heard.includes('δοκιμάσω')&&stage.includes('Δοκιμή'),JSON.stringify({heard,stage}))
  assert.equal(b.roles(),'0')
@@ -124,18 +124,18 @@ test('Cancel training leaves original Space assignment intact',async()=>{
 })
 test('Skip training restores two-person Space controls',async()=>{
  const b=await setup({auto:true});b.run('calibrate(1)');b.el('skip').onclick()
- b.key(true);await b.pcm(600);b.key(false);await b.pcm(680,0)
+ b.key(true);await b.pcm(600);b.key(false);await b.pcm(850,0)
  assert.equal(b.roles(),'1')
 })
 test('Space release closes seller before customer even with slow first final',async()=>{
  const slow=deferred(),b=await setup({speech:i=>i?price:slow.promise})
- b.key(true);await b.pcm(620);b.key(false);await b.pcm(500);await b.pcm(700,0)
+ b.key(true);await b.pcm(620);b.key(false);await b.pcm(500);await b.pcm(850,0)
  slow.release(seller);await b.wait(1200)
  assert.equal(b.roles(),'1,0');assert.match(b.el('stage').textContent,/Κόστος/)
 })
 test('Manual correction on a failed provisional utterance cannot reassign next speaker',async()=>{
  const b=await setup({speech:i=>[ask,false,price][i]??price});await b.pcm(1500)
- b.el('sellerFix').onclick();await b.pcm(700,0);await b.pcm(500);await b.pcm(700,0);await b.wait(1200)
+ b.el('sellerFix').onclick();await b.pcm(850,0);await b.pcm(500);await b.pcm(850,0);await b.wait(1200)
  assert.equal(b.rows().at(-1)?.s,0)
 })
 test('A long calibration sample stays in its own role until a pause',async()=>{
@@ -163,7 +163,7 @@ test('Active speaker mode changes create a boundary and retain prior words',asyn
 test('Blur releases seller key before any customer speech',async()=>{
  const b=await setup({speech:i=>i?price:seller})
  b.key(true);await b.pcm(550);b.blur()
- await b.pcm(500);await b.pcm(720,0);assert.equal(b.roles(),'1,0')
+ await b.pcm(500);await b.pcm(850,0);assert.equal(b.roles(),'1,0')
 })
 test('An ambiguous voice shows provisional customer advice without inventing a role',async()=>{
  const b=await setup({auto:true,voice:()=>'[0.7,0.7]'})
@@ -177,26 +177,26 @@ test('A silent ASR result does not fabricate a new turn',async()=>{
 })
 test('First customer card remains readable when seller speaks',async()=>{
  const b=await setup({speech:i=>i?seller:price})
- await b.pcm(530);await b.pcm(720,0);assert.match(b.el('stage').textContent,/Κόστος/)
- b.key(true);await b.pcm(630);b.key(false);await b.pcm(700,0)
+ await b.pcm(530);await b.pcm(850,0);assert.match(b.el('stage').textContent,/Κόστος/)
+ b.key(true);await b.pcm(630);b.key(false);await b.pcm(850,0)
  assert.equal(b.roles(),'0,1');assert.match(b.el('stage').textContent,/Κόστος/)
 })
 test('Late automatic speaker result respects explicit user correction',async()=>{
  const delay=deferred(),b=await setup({auto:true,voice:()=>delay.promise})
- await b.pcm(980);await b.pcm(750,0);await b.wait(150)
+ await b.pcm(980);await b.pcm(850,0);await b.wait(150)
  b.el('sellerFix').onclick();delay.release('[1,0]');await b.wait(900)
  assert.equal(b.roles(),'1')
 })
 test('Two fast turns can be read before the first speaker identification finishes',async()=>{
  const delay=deferred(),b=await setup({auto:true,voice:()=>delay.promise,speech:i=>i?price:ask})
- await b.pcm(640);await b.pcm(720,0);await b.pcm(620);await b.pcm(710,0)
+ await b.pcm(640);await b.pcm(850,0);await b.pcm(620);await b.pcm(850,0)
  const visible=b.rows().map(r=>r.t)
  delay.release('[1,0]');await b.wait(900)
  assert.deepEqual(visible,[ask,price])
 })
 test('Brief phrase survives quiet unvoiced onset in the PCM buffer',async()=>{
  const b=await setup()
- await b.pcm(800,0);await b.pcm(300,.001);await b.pcm(400);await b.pcm(780,0)
+ await b.pcm(800,0);await b.pcm(300,.001);await b.pcm(400);await b.pcm(850,0)
  const final=b.calls.filter(c=>c.name==='speech').at(-1)?.body
  assert.ok(final)
  const start=final.findIndex(x=>Math.abs(x)>.0005),strong=final.findIndex(x=>Math.abs(x)>.005)
